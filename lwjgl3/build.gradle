@@ -78,22 +78,15 @@ tasks.register('visualQaTouch', JavaExec) {
   if (os.contains('mac')) jvmArgs += '-XstartOnFirstThread'
 }
 
-def thirdPartyNotices = tasks.register('collectThirdPartyNotices') {
-  def outputDirectory = layout.buildDirectory.dir('third-party-notices')
-  inputs.files(configurations.runtimeClasspath)
-  inputs.file(rootProject.file('THIRD-PARTY-NOTICES.md'))
-  outputs.dir(outputDirectory)
-  doLast {
-    sync {
-      into outputDirectory
-      from rootProject.file('THIRD-PARTY-NOTICES.md')
-      configurations.runtimeClasspath.files.findAll { it.name.endsWith('.jar') }.each { dependency ->
-        from(zipTree(dependency)) {
-          include '**/LICENSE*', '**/NOTICE*', '**/COPYING*', '**/OFL*'
-          into dependency.name.substring(0, dependency.name.length() - 4)
-          includeEmptyDirs = false
-        }
-      }
+def thirdPartyNotices = tasks.register('collectThirdPartyNotices', Sync) {
+  dependsOn configurations.runtimeClasspath
+  into layout.buildDirectory.dir('third-party-notices')
+  from rootProject.file('THIRD-PARTY-NOTICES.md')
+  configurations.runtimeClasspath.files.findAll { it.name.endsWith('.jar') }.each { dependency ->
+    from(zipTree(dependency)) {
+      include '**/LICENSE*', '**/NOTICE*', '**/COPYING*', '**/OFL*'
+      into dependency.name.substring(0, dependency.name.length() - 4)
+      includeEmptyDirs = false
     }
   }
 }
