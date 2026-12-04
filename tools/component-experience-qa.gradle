@@ -1,0 +1,30 @@
+// Component behavior, shared focus and typography regressions. Run GL tasks serially.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/component-experience-qa')
+    def compileQa = desktop.tasks.register('compileComponentExperienceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ComponentExperienceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def previous = null
+    def runs = []
+    [[900,800],[390,844]].each { size ->
+        def predecessor = previous
+        def run = desktop.tasks.register("componentExperienceQa${size[0]}", JavaExec) {
+            dependsOn compileQa
+            if (predecessor != null) mustRunAfter predecessor
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('com.lzt841.gdxui.ComponentExperienceQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            args size[0].toString(), size[1].toString(), gradle.rootProject.file("build/visual-qa/component-experience/${size[0]}x${size[1]}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        }
+        runs.add(run)
+        previous = run
+    }
+    desktop.tasks.register('componentExperienceQa') { dependsOn runs; group = 'verification' }
+}

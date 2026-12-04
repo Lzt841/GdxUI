@@ -1,0 +1,24 @@
+// Captures native BAR animation at 30fps for four seconds; no synthetic tweening.
+// .\gradlew.bat -I tools/chart-motion-qa.gradle :lwjgl3:chartMotionQa -PdesktopOnly=true
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/chart-motion-qa')
+    def compileQa = desktop.tasks.register('compileChartMotionQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ChartMotionQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('chartMotionQa', JavaExec) {
+        dependsOn compileQa
+        group = 'verification'
+        description = 'Captures 120 real GL BAR frames for a native motion GIF, using fixed Stage.act time.'
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('ChartMotionQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/chart-motion').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+}

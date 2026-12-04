@@ -1,0 +1,32 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/editor-touch-selection-qa')
+    def compileQa = desktop.tasks.register('compileEditorTouchSelectionQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/EditorTouchSelectionQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def fixtures = []
+    [[390, 844], [320, 640]].each { dimensions ->
+        def task = desktop.tasks.register("editorTouchSelectionQa${dimensions[0]}", JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('EditorTouchSelectionQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            args dimensions[0].toString(), dimensions[1].toString(),
+                gradle.rootProject.file("build/visual-qa/editor-touch-selection/${dimensions[0]}x${dimensions[1]}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+        if (!fixtures.isEmpty()) { def previous = fixtures.last(); task.configure { mustRunAfter previous } }
+        fixtures.add(task)
+    }
+    desktop.tasks.register('editorTouchSelectionQa') {
+        dependsOn fixtures
+        group = 'verification'
+        description = 'Real GL code-editor touch handles, floating actions, crossed selections, clipping and nested ownership.'
+    }
+}

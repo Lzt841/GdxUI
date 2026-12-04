@@ -1,0 +1,7 @@
+Twemoji 17.0.5 raster emoji artwork
+Copyright 2025 Twitter, Inc and other contributors
+Licensed under CC-BY 4.0. See https://creativecommons.org/licenses/by/4.0/
+The complete license text is included in CC-BY-4.0.txt in this directory.
+The 72x72 PNG artwork is packed by tools/EmojiAtlasBaker.java into the lazily loaded
+1024x1024 atlas pages in this directory. UiEmojiRenderer uploads only a page that
+contains an emoji currently being drawn.

@@ -1,0 +1,35 @@
+dependencies {
+  api project(':ui')
+  api "com.badlogicgames.gdx:gdx-backend-robovm-metalangle:$gdxVersion"
+  api "com.mobidevelop.robovm:robovm-cocoatouch:$robovmVersion"
+  api "com.mobidevelop.robovm:robovm-rt:$robovmVersion"
+}
+
+java {
+  withSourcesJar()
+  withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+  options.encoding = 'UTF-8'
+  options.release.set(8)
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.encoding = 'UTF-8'
+  options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+apply plugin: 'maven-publish'
+publishing {
+  publications {
+    library(MavenPublication) {
+      from components.java
+      artifactId = project.name
+      pom {
+        name = 'GdxUI iOS adapter'
+        description = 'UIKit composition, keyboard and safe area integration for GdxUI custom editors.'
+      }
+    }
+  }
+}

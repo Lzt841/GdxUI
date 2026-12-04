@@ -1,0 +1,38 @@
+apply plugin: 'java-library'
+apply plugin: 'maven-publish'
+
+java {
+    withSourcesJar()
+    withJavadocJar()
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release.set(8)
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+dependencies {
+    api project(':ui')
+    api 'com.github.Lzt841:gdx-code-editor:v1.5.2'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+publishing {
+    publications {
+        library(MavenPublication) {
+            from components.java
+            artifactId = project.name
+            pom {
+                name = 'GdxUI code editor adapter'
+                description = 'A themed code editor with keyboard navigation and text input integration for GdxUI.'
+            }
+        }
+    }
+}

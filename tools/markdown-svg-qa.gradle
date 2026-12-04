@@ -1,0 +1,23 @@
+// Standalone, reproducible framebuffer QA without modifying the application's launch path.
+// .\gradlew.bat -I tools/markdown-svg-qa.gradle :lwjgl3:markdownSvgQa -PdesktopOnly=true
+gradle.projectsEvaluated {
+    def desktopProject = gradle.rootProject.project(':lwjgl3')
+    def qaClasses = gradle.rootProject.layout.buildDirectory.dir('classes/markdown-svg-qa')
+    def compileQa = desktopProject.tasks.register('compileMarkdownSvgQa', JavaCompile) {
+        dependsOn desktopProject.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/MarkdownSvgQaLauncher.java')
+        classpath = desktopProject.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(qaClasses)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktopProject.tasks.register('markdownSvgQa', JavaExec) {
+        dependsOn compileQa
+        group = 'verification'
+        description = 'Captures hidden-window GL framebuffer Markdown and SVG QA samples.'
+        classpath = desktopProject.files(qaClasses) + desktopProject.sourceSets.main.runtimeClasspath
+        mainClass.set('MarkdownSvgQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/markdown-svg').absolutePath
+    }
+}

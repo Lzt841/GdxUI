@@ -1,0 +1,34 @@
+// Run real-GL picker fixtures serially; reuse the desktop runtime and native dependencies.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/picker-buttons-qa')
+    def compileQa = desktop.tasks.register('compilePickerButtonsQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/PickerButtonsQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def registerFixture = { String name, int width, int height ->
+        desktop.tasks.register(name, JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('PickerButtonsQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            args width.toString(), height.toString(),
+                gradle.rootProject.file("build/visual-qa/picker-buttons/${width}x${height}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+    }
+    def desktopFixture = registerFixture('pickerButtonsQaDesktop', 800, 640)
+    def narrowFixture = registerFixture('pickerButtonsQaNarrow', 240, 240)
+    def phoneFixture = registerFixture('pickerButtonsQaPhone', 320, 480)
+    narrowFixture.configure { mustRunAfter desktopFixture }
+    phoneFixture.configure { mustRunAfter desktopFixture, narrowFixture }
+    desktop.tasks.register('pickerButtonsQa') {
+        dependsOn desktopFixture, narrowFixture, phoneFixture
+        group = 'verification'
+    }
+}

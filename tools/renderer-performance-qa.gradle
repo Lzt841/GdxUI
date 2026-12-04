@@ -1,0 +1,21 @@
+// .\gradlew.bat -I tools/renderer-performance-qa.gradle :lwjgl3:rendererPerformanceQa -PdesktopOnly=true
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/renderer-performance-qa')
+    def compileQa = desktop.tasks.register('compileRendererPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/RendererPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('rendererPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('RendererPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/renderer-performance').absolutePath
+        maxHeapSize = '1g'
+    }
+}

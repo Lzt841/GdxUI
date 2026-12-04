@@ -1,0 +1,21 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/ui-performance-qa')
+    def compileQa = desktop.tasks.register('compileUiPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/UiPerformanceQaLauncher.java')
+        source gradle.rootProject.fileTree('tools/qa') { include '**/*.java' }
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('uiPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('UiPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/ui-performance').absolutePath
+        maxHeapSize = '512m'
+    }
+}

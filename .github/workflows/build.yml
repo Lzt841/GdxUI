@@ -1,0 +1,52 @@
+name: Build libraries
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android SDK
+        run: bash tools/prepare-jitpack.sh
+      - name: Test and publish all libraries locally
+        run: |
+          release_version="$(sed -n 's/^projectVersion=//p' gradle.properties)"
+          if [[ "$GITHUB_REF_TYPE" == 'tag' ]]; then
+            release_version="$GITHUB_REF_NAME"
+          fi
+          ./gradlew build publishToMavenLocal -PlibraryOnly=true \
+            -Pgroup=com.github.Lzt841.GdxUI \
+            -Pversion="$release_version" \
+            --console=plain --max-workers=2
+          ./gradlew -p tools/release-consumer verifyReleaseConsumer \
+            -PreleaseVersion="$release_version" \
+            -PpublicationRepository="$HOME/.m2/repository" \
+            --console=plain --max-workers=2
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-test-reports
+          path: '**/build/reports/tests/'
+      - name: Upload libraries and Maven metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdxui-libraries
+          path: |
+            ~/.m2/repository/com/github/Lzt841/GdxUI/

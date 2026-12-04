@@ -1,0 +1,31 @@
+// Both hidden-window GL fixtures run serially in one Gradle invocation.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/touch-interaction-qa')
+    def compileQa = desktop.tasks.register('compileTouchInteractionQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/TouchInteractionQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def small = desktop.tasks.register('touchInteractionQa240', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('TouchInteractionQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '240', '240', gradle.rootProject.file('build/visual-qa/touch/240x240').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    def phone = desktop.tasks.register('touchInteractionQa320', JavaExec) {
+        dependsOn compileQa
+        mustRunAfter small
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('TouchInteractionQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '320', '480', gradle.rootProject.file('build/visual-qa/touch/320x480').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    desktop.tasks.register('touchInteractionQa') { dependsOn small, phone; group = 'verification' }
+}

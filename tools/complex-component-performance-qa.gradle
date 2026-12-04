@@ -1,0 +1,22 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/complex-component-performance-qa')
+    def compileQa = desktop.tasks.register('compileComplexComponentPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ComplexComponentPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('complexComponentPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('ComplexComponentPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '1100', '900', gradle.rootProject.file('build/visual-qa/complex-component-performance').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Real GL retained graph/workflow labels, mind-map text and editor chrome across stable frames and live edits.'
+    }
+}

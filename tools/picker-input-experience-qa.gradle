@@ -1,0 +1,32 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/picker-input-experience-qa')
+    def compileQa = desktop.tasks.register('compilePickerInputExperienceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/PickerInputExperienceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def registerFixture = { String name, int width, int height ->
+        desktop.tasks.register(name, JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('PickerInputExperienceQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            args width.toString(), height.toString(),
+                gradle.rootProject.file("build/visual-qa/picker-input-experience/${width}x${height}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+    }
+    def desktopQa = registerFixture('pickerInputExperienceQaDesktop', 900, 800)
+    def phoneQa = registerFixture('pickerInputExperienceQaPhone', 390, 844)
+    phoneQa.configure { mustRunAfter desktopQa }
+    desktop.tasks.register('pickerInputExperienceQa') {
+        dependsOn desktopQa, phoneQa
+        group = 'verification'
+        description = 'Capture and assert actual GL touch editing, scaled typography and picker interactions.'
+    }
+}

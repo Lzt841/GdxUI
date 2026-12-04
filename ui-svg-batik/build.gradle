@@ -1,0 +1,40 @@
+apply plugin: 'maven-publish'
+
+dependencies {
+  api project(':ui')
+  implementation 'org.apache.xmlgraphics:batik-transcoder:1.20'
+  implementation 'org.apache.xmlgraphics:batik-codec:1.20'
+  testImplementation platform('org.junit:junit-bom:5.11.4')
+  testImplementation 'org.junit.jupiter:junit-jupiter'
+  testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test { useJUnitPlatform() }
+
+java {
+  withSourcesJar()
+  withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+  options.encoding = 'UTF-8'
+  options.release.set(8)
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.encoding = 'UTF-8'
+  options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+publishing {
+  publications {
+    library(MavenPublication) {
+      from components.java
+      artifactId = project.name
+      pom {
+        name = 'GdxUI Batik SVG adapter'
+        description = 'Apache Batik SVG parsing and rasterization for GdxUI desktop applications.'
+      }
+    }
+  }
+}

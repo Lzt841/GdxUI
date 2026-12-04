@@ -1,0 +1,19 @@
+plugins {
+  // Applies the foojay-resolver plugin to allow automatic download of JDKs.
+  id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+rootProject.name = 'GdxUI'
+
+def libraryOnly = providers.gradleProperty('libraryOnly').map { it.toBoolean() }.getOrElse(false)
+def desktopOnly = providers.gradleProperty('desktopOnly').map { it.toBoolean() }.getOrElse(false)
+include 'ui', 'ui-editor', 'ui-svg-batik', 'ui-freetype', 'ui-lwjgl3', 'ui-markdown-commonmark'
+if (!libraryOnly) {
+  include 'lwjgl3', 'core'
+}
+// Publishing includes mobile libraries, without configuring sample-app toolchains.
+if (!desktopOnly) {
+  include 'ui-ios', 'ui-android', 'ui-svg-android'
+  if (!libraryOnly) {
+    include 'ios', 'android', 'html'
+  }
+}

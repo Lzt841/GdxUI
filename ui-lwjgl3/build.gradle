@@ -1,0 +1,38 @@
+dependencies {
+  api project(':ui')
+  api "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion"
+  testImplementation platform('org.junit:junit-bom:5.11.4')
+  testImplementation 'org.junit.jupiter:junit-jupiter'
+  testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test { useJUnitPlatform() }
+
+java {
+  withSourcesJar()
+  withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+  options.encoding = 'UTF-8'
+  options.release.set(8)
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.encoding = 'UTF-8'
+  options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+apply plugin: 'maven-publish'
+publishing {
+  publications {
+    library(MavenPublication) {
+      from components.java
+      artifactId = project.name
+      pom {
+        name = 'GdxUI LWJGL3 adapter'
+        description = 'LWJGL3 window controls for GdxUI self-rendered desktop title bars.'
+      }
+    }
+  }
+}

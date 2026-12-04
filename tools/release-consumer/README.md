@@ -1,0 +1,37 @@
+# Published-library consumer verification
+
+This is an independent Gradle build, with no project dependencies or composite
+build substitution. It compiles actual public API calls against all nine GdxUI
+publications and resolves each platform's complete runtime dependency graph.
+The source classes are compile-only: verification never starts a window, creates
+GL resources, launches RoboVM, or requires an Android emulator.
+
+Run from the repository root using its wrapper. Java 17 or newer and Android SDK
+platform 35 are required; set `ANDROID_HOME` or provide an ignored
+`tools/release-consumer/local.properties` containing `sdk.dir`.
+
+```powershell
+.\gradlew.bat -p tools/release-consumer verifyReleaseConsumer '-PreleaseVersion=v1.0.0'
+```
+
+The default group is `com.github.Lzt841.GdxUI`, with modules resolved exclusively
+from JitPack. `mavenLocal()` is deliberately absent. To verify a local staging
+repository before publishing, pass its absolute path or a repository URL:
+
+```powershell
+.\gradlew.bat -p tools/release-consumer verifyReleaseConsumer `
+  '-PreleaseVersion=v1.0.0' `
+  '-PpublicationRepository=D:\Project\GdxUI\build\release-repository'
+```
+
+`'-PreleaseGroup=...'` supports a fork's JitPack group. All GdxUI modules are pinned
+to the selected repository; a missing module cannot silently fall back to a
+previous local or remote build. The independent upstream code editor remains
+resolvable from JitPack. No direct libGDX, LWJGL3, RoboVM, or upstream editor
+dependency is added to conceal missing transitive API dependencies.
+
+`desktop` covers `ui`, `ui-editor`, `ui-freetype`, `ui-lwjgl3`,
+`ui-markdown-commonmark`, and `ui-svg-batik`; `ios` covers `ui-ios`; `android`
+covers `ui-android` and `ui-svg-android`, plus the portable FreeType and Markdown
+adapters. Successful verification writes resolved coordinates to
+`tools/release-consumer/build/reports/release-consumer.txt`.

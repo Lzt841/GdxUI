@@ -1,0 +1,32 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/markdown-selection-qa')
+    def compileQa = desktop.tasks.register('compileMarkdownSelectionQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/MarkdownSelectionQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def desktopQa = desktop.tasks.register('markdownSelectionQaDesktop', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('MarkdownSelectionQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '900', '800', gradle.rootProject.file('build/visual-qa/markdown-selection/900x800').absolutePath
+    }
+    def phoneQa = desktop.tasks.register('markdownSelectionQaPhone', JavaExec) {
+        dependsOn compileQa
+        mustRunAfter desktopQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('MarkdownSelectionQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '360', '640', gradle.rootProject.file('build/visual-qa/markdown-selection/360x640').absolutePath
+    }
+    desktop.tasks.register('markdownSelectionQa') {
+        dependsOn desktopQa, phoneQa
+        group = 'verification'
+        description = 'Assert Markdown mouse/touch selection and capture light/dark desktop/narrow GL states.'
+    }
+}

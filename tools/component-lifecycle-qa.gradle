@@ -1,0 +1,35 @@
+// Compile the actual Stage-input fixture, then serialize its two GL windows.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/component-lifecycle-qa')
+    def compileQa = desktop.tasks.register('compileComponentLifecycleQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ComponentLifecycleQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def desktopQa = desktop.tasks.register('componentLifecycleQaDesktop', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('ComponentLifecycleQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '900', '800', gradle.rootProject.file('build/visual-qa/component-lifecycle/900x800').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    def phoneQa = desktop.tasks.register('componentLifecycleQaPhone', JavaExec) {
+        dependsOn compileQa
+        mustRunAfter desktopQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('ComponentLifecycleQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '320', '640', gradle.rootProject.file('build/visual-qa/component-lifecycle/320x640').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    desktop.tasks.register('componentLifecycleQa') {
+        dependsOn desktopQa, phoneQa
+        group = 'verification'
+        description = 'Assert graph edit cancellation, disabled nested editor gestures, and responsive find/replace geometry.'
+    }
+}

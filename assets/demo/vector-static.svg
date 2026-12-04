@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="320" viewBox="0 0 600 320">
+  <defs>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7057ed"/><stop offset="1" stop-color="#24b9d6"/></linearGradient>
+    <radialGradient id="orb" cx=".4" cy=".3" r=".7" fx=".25" fy=".2"><stop stop-color="#d8fff5"/><stop offset=".5" stop-color="#40d9bd"/><stop offset="1" stop-color="#176e97"/></radialGradient>
+    <clipPath id="round"><rect x="370" y="40" width="180" height="180" rx="24"/></clipPath>
+  </defs>
+  <path fill="url(#accent)" fill-rule="evenodd" d="M120 30 L143 86 L205 90 L159 131 L174 193 L120 160 L66 193 L81 131 L35 90 L97 86 Z M120 85 A24 24 0 1 1 119.99 85 Z"/>
+  <circle cx="290" cy="120" r="66" fill="url(#orb)" stroke="#2c85b3" stroke-width="3"/>
+  <g clip-path="url(#round)">
+    <rect x="370" y="40" width="180" height="180" fill="#e9effb"/>
+    <path d="M340 185 C400 20 500 270 585 50" fill="none" stroke="url(#accent)" stroke-width="20" stroke-linecap="round"/>
+    <circle cx="465" cy="140" r="20" fill="#7357e8"/>
+  </g>
+  <path d="M55 263 H545" fill="none" stroke="#8798b2" stroke-width="2" stroke-dasharray="7 7"/>
+  <circle cx="300" cy="263" r="10" fill="#24b9d6"/>
+</svg>

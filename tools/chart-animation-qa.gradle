@@ -1,0 +1,24 @@
+// Deterministic GL animation captures; run serially with other visual QA tasks.
+// .\gradlew.bat -I tools/chart-animation-qa.gradle :lwjgl3:chartAnimationQa -PdesktopOnly=true
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/chart-animation-qa')
+    def compileQa = desktop.tasks.register('compileChartAnimationQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ChartAnimationQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('chartAnimationQa', JavaExec) {
+        dependsOn compileQa
+        group = 'verification'
+        description = 'Captures seven deterministic animation states for every chart type using actual GL output.'
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('ChartAnimationQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/chart-animation').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+}

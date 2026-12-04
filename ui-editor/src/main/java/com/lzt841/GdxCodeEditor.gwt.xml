@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The upstream v1.5.2 sources artifact has no GWT descriptor. -->
+<module>
+  <inherits name="com.badlogic.gdx" />
+  <source path="editor" />
+</module>

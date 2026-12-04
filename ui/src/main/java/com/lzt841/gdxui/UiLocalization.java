@@ -1,0 +1,355 @@
+package com.lzt841.gdxui;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
+
+/**
+ * Small app-wide localization catalog with English fallback and runtime locale
+ * switching. Applications can register catalogs or override individual keys.
+ */
+public final class UiLocalization {
+    private final Map<String, Map<String, String>> catalogs = new HashMap<String, Map<String, String>>();
+    private final List<Runnable> listeners = new ArrayList<Runnable>();
+    private Locale locale;
+
+    public UiLocalization() { this(Locale.getDefault()); }
+    public UiLocalization(Locale initialLocale) {
+        addCatalog(Locale.ENGLISH, english());
+        // The built-in Chinese messages are a language fallback. Applications
+        // can layer an exact regional catalog such as zh-TW over this catalog.
+        addCatalog(Locale.CHINESE, simplifiedChinese());
+        locale = normalize(initialLocale == null ? Locale.ENGLISH : initialLocale);
+    }
+
+    public Locale getLocale() { return locale; }
+
+    public void setLocale(Locale value) {
+        Locale next = normalize(value == null ? Locale.ENGLISH : value);
+        if (locale.equals(next)) return;
+        locale = next;
+        notifyListeners();
+    }
+
+    public void setLocale(String languageTag) {
+        if (languageTag == null || languageTag.trim().isEmpty()) { setLocale(Locale.ENGLISH); return; }
+        setLocale(Locale.forLanguageTag(languageTag.trim().replace('_', '-')));
+    }
+
+    /** Returns the localized string, falling back to English and then the key. */
+    public String text(String key) {
+        if (key == null) return "";
+        Map<String, String> current = catalogs.get(catalogKey(locale));
+        String value = current == null ? null : current.get(key);
+        if (value == null && !locale.getLanguage().equals(catalogKey(locale))) {
+            Map<String, String> languageFallback = catalogs.get(locale.getLanguage());
+            value = languageFallback == null ? null : languageFallback.get(key);
+        }
+        if (value == null) {
+            Map<String, String> fallback = catalogs.get(Locale.ENGLISH.getLanguage());
+            value = fallback == null ? null : fallback.get(key);
+        }
+        return value == null ? key : value;
+    }
+
+    /** Replaces numbered placeholders such as {0} without requiring a global formatter. */
+    public String text(String key, Object... arguments) {
+        String value = text(key);
+        if (arguments == null) return value;
+        for (int i = 0; i < arguments.length; i++)
+            value = value.replace("{" + i + "}", String.valueOf(arguments[i]));
+        return value;
+    }
+
+    /** Adds or replaces one message in the active language catalog. */
+    public UiLocalization put(String key, String value) {
+        if (key == null || key.isEmpty()) throw new IllegalArgumentException("Message key is required");
+        Map<String, String> messages = catalog(locale);
+        if (value == null) messages.remove(key); else messages.put(key, value);
+        notifyListeners();
+        return this;
+    }
+
+    /** Registers a complete language catalog. Existing entries with the same keys are replaced. */
+    public UiLocalization addCatalog(Locale language, Map<String, String> messages) {
+        if (language == null || messages == null) throw new IllegalArgumentException("Locale and messages are required");
+        Map<String, String> target = catalog(language);
+        target.putAll(messages);
+        notifyListeners();
+        return this;
+    }
+
+    /** Registers or extends a catalog using a BCP-47 tag such as {@code fr-CA}. */
+    public UiLocalization addCatalog(String languageTag, Map<String, String> messages) {
+        if (languageTag == null || languageTag.trim().isEmpty())
+            throw new IllegalArgumentException("Language tag is required");
+        return addCatalog(Locale.forLanguageTag(languageTag.trim().replace('_', '-')), messages);
+    }
+
+    /** Snapshot of the catalog identifiers currently registered. */
+    public Set<String> availableCatalogs() {
+        return Collections.unmodifiableSet(new HashSet<String>(catalogs.keySet()));
+    }
+
+    public UiLocalization addListener(Runnable listener) {
+        if (listener != null && !listeners.contains(listener)) listeners.add(listener);
+        return this;
+    }
+
+    public void removeListener(Runnable listener) { listeners.remove(listener); }
+
+    private Map<String, String> catalog(Locale language) {
+        String key = catalogKey(language);
+        Map<String, String> messages = catalogs.get(key);
+        if (messages == null) { messages = new HashMap<String, String>(); catalogs.put(key, messages); }
+        return messages;
+    }
+
+    private static String catalogKey(Locale value) {
+        if (value.getCountry() == null || value.getCountry().isEmpty()) return value.getLanguage();
+        return value.toLanguageTag().toLowerCase(Locale.ROOT);
+    }
+
+    private void notifyListeners() {
+        for (Runnable listener : new ArrayList<Runnable>(listeners)) listener.run();
+    }
+
+    private static Locale normalize(Locale value) {
+        String language = value.getLanguage();
+        if (language == null || language.isEmpty()) return Locale.ENGLISH;
+        return new Locale(language, value.getCountry());
+    }
+
+    private static Map<String, String> english() {
+        Map<String, String> m = new HashMap<String, String>();
+        m.put("carousel.previous", "Previous page"); m.put("carousel.next", "Next page"); m.put("carousel.page", "Page {0} of {1}");
+        m.put("demo.platformBackend", "Platform backend");
+        m.put("rating.value", "{0} out of {1}");
+        m.put("demo.rating.title", "Rating"); m.put("demo.rating.description", "Half-star ratings with pointer preview and keyboard controls.");
+        m.put("demo.rating.help", "Tap a star or drag horizontally. Left/Right changes by half a star; Home clears. Tap the current value again to clear.");
+        m.put("demo.carousel.title", "Carousel"); m.put("demo.carousel.description", "Custom content pages with horizontal swipe, page buttons and keyboard navigation.");
+        m.put("demo.carousel.slide1", "Build your workspace"); m.put("demo.carousel.detail1", "Each page accepts your own actors. Resize the preview and the content follows its viewport.");
+        m.put("demo.carousel.slide2", "Touch and keyboard"); m.put("demo.carousel.detail2", "Swipe horizontally to change pages. Vertical swipes remain available to the surrounding page.");
+        m.put("demo.carousel.slide3", "Stay in control"); m.put("demo.carousel.detail3", "Use the dots or arrow buttons. Optional autoplay pauses while hovered, focused or being touched.");
+        m.put("demo.grid.title", "Responsive grid"); m.put("demo.grid.description", "Equal-width columns adapt to the available space and measure wrapped content per row.");
+        m.put("demo.grid.item1", "Design tokens"); m.put("demo.grid.detail1", "Theme, typography and spacing share the same application settings.");
+        m.put("demo.grid.item2", "Adaptive columns"); m.put("demo.grid.detail2", "Keep the minimum readable width; switch to one column on a narrow phone.");
+        m.put("demo.grid.item3", "Wrapped content"); m.put("demo.grid.detail3", "CJK text, emoji 👩‍💻 and larger fonts determine each row's height.");
+        m.put("demo.grid.item4", "Custom actors"); m.put("demo.grid.detail4", "Cards, forms and interactive controls can all be placed in the grid.");
+        m.put("demo.grid.help", "Resize the window or change font size and spacing in Settings. Hidden items collapse and rows stay aligned to the top.");
+        m.put("demo.wrap.title", "Wrapping layout"); m.put("demo.wrap.description", "Natural-width actions flow onto additional rows without horizontal overflow.");
+        m.put("demo.wrap.review", "Review"); m.put("demo.wrap.export", "Export report"); m.put("demo.wrap.publish", "Publish changes"); m.put("demo.wrap.archive", "Archive");
+        m.put("demo.wrap.action", "{0} selected"); m.put("demo.wrap.help", "Wrapping follows translated labels and font size. Row alignment supports start, center, end and space between.");
+        m.put("window.defaultTitle", "Window"); m.put("window.minimize", "Minimize");
+        m.put("window.maximize", "Maximize"); m.put("window.restore", "Restore"); m.put("window.close", "Close");
+        m.put("input.enterText", "Enter text"); m.put("input.textArea", "Text area");
+        m.put("input.number", "Number"); m.put("input.clear", "Clear");
+        m.put("input.cut", "Cut"); m.put("input.copy", "Copy");
+        m.put("input.paste", "Paste"); m.put("input.selectAll", "Select all");
+        m.put("markdown.openLink", "Open link"); m.put("markdown.copyLink", "Copy link address");
+        m.put("markdown.simulateTouch", "Simulate touch selection");
+        m.put("markdown.selectionHelp", "Mouse: drag to select; double-click a word, triple-click a paragraph. Touch: swipe to scroll; long-press and drag the handles to select. Right-click or use the touch toolbar to copy.");
+        m.put("demo.simulateTouch", "Simulate touch");
+        m.put("demo.input.projectName", "Project name"); m.put("demo.input.namePlaceholder", "Give your project a name");
+        m.put("demo.input.searchPlaceholder", "Search anything..."); m.put("demo.input.notePlaceholder", "Write a note...");
+        m.put("demo.input.mobileTitle", "Mobile & secure inputs");
+        m.put("demo.input.mobileDescription", "Choose the keyboard and reveal a password while keeping your selection.");
+        m.put("demo.input.email", "Email address"); m.put("demo.input.emailPlaceholder", "name@example.com");
+        m.put("demo.input.pin", "Six-digit PIN"); m.put("demo.input.pinPlaceholder", "Numbers only · up to 6 digits");
+        m.put("demo.input.password", "Password"); m.put("demo.input.passwordPlaceholder", "Enter a password");
+        m.put("demo.input.showPassword", "Show"); m.put("demo.input.hidePassword", "Hide");
+        m.put("demo.input.secureHelp", "Reveal keeps the caret and selection. Password fields disable copy, cut, text magnification and autocorrection, including while revealed.");
+        m.put("demo.input.keyboardHelp", "On a phone, tap Email or PIN to use the matching keyboard. Try switching input methods while text is selected, then continue editing or scrolling. Turn on simulated touch to explore the handles with a mouse.");
+        m.put("demo.input.gestureHelp", "Mouse: drag or double-click to select; right-click for editing commands. Touch: tap to place the caret, drag its knob to reposition, or hold to select a word. Release a selection handle to show editing actions; holding inside a selection keeps it intact.");
+        m.put("demo.input.multilineHelp", "Touch: swipe to scroll, hold to select, then drag the handles across lines. A magnifier follows the moving endpoint; hold near an edge to keep selecting. Release to show editing actions. A regular pan passes its remaining scroll to the outer page.");
+        m.put("demo.input.noteSample", "# Welcome\n你好，世界！ 👩🏽‍💻\nA space to get things right.\n\nSelect this sentence with a mouse.\nLong-press when touch mode is on.\nDrag the handles across lines.\nScroll inside this editor.\nCtrl/Cmd+A selects all.\nCtrl/Cmd+Z undoes an edit.\nTry an emoji: 👨‍👩‍👧‍👦 🇨🇳\nEnd of note.");
+        m.put("demo.alert.savedTitle", "Changes saved"); m.put("demo.alert.savedDescription", "Your project is up to date.");
+        m.put("demo.alert.reviewTitle", "Review required"); m.put("demo.alert.reviewDescription", "Check the deployment settings before continuing.");
+        m.put("demo.alert.dismissed", "Notification dismissed");
+        m.put("demo.empty.title", "Nothing here yet"); m.put("demo.empty.description", "Create an item to see it in this list.");
+        m.put("demo.empty.create", "Create item"); m.put("demo.empty.created", "Ready for the first item");
+        m.put("demo.tree.open", "Open in editor"); m.put("demo.tree.opened", "Opened {0}");
+        m.put("demo.tree.pin", "Pin to sidebar"); m.put("demo.tree.pinned", "Pinned to sidebar"); m.put("demo.tree.unpinned", "Removed from sidebar");
+        m.put("demo.tree.copyPath", "Copy path"); m.put("demo.tree.pathCopied", "Path copied to clipboard");
+        m.put("demo.tree.expandAll", "Expand all"); m.put("demo.tree.collapseAll", "Collapse all");
+        m.put("demo.tree.gestureHelp", "Click to select; use the disclosure arrows or keyboard to expand. Drag vertically to browse. Right-click, or long-press in touch mode, for node commands.");
+        m.put("file.choose", "Choose file"); m.put("file.chooseFolder", "Choose folder…");
+        m.put("file.open", "Choose file…"); m.put("file.name", "File name");
+        m.put("file.empty", "This folder is empty"); m.put("file.unavailable", "Folder is unavailable");
+        m.put("file.noLocations", "No locations are available"); m.put("file.parentUnavailable", "Parent folder is unavailable");
+        m.put("file.chooseFolderFirst", "Choose a folder first"); m.put("file.today", "Today");
+        m.put("file.cancel", "Cancel"); m.put("file.done", "Done"); m.put("file.locations", "Locations");
+        m.put("file.folderTitle", "Select a folder"); m.put("file.saveTitle", "Save file"); m.put("file.openTitle", "Open file");
+        m.put("file.currentFolder", "Current folder"); m.put("file.availableLocations", "Available locations");
+        m.put("file.filename", "File name"); m.put("file.itemCount", "{0} items"); m.put("file.itemCount.one", "{0} item");
+        m.put("file.up", "Up"); m.put("file.chooseAction", "Choose"); m.put("file.saveAction", "Save"); m.put("file.openAction", "Open");
+        m.put("file.noFiles", "No files match this filter"); m.put("file.hidden", "Show hidden files");
+        m.put("file.search", "Search files and folders"); m.put("file.folder", "Folder"); m.put("file.file", "File");
+        m.put("date.chooseTime", "Choose time"); m.put("date.hour", "Hour"); m.put("date.minute", "Minute");
+        m.put("date.today", "Today"); m.put("date.cancel", "Cancel"); m.put("date.done", "Done");
+        m.put("date.rangeStart", "Start"); m.put("date.rangeEnd", "End");
+        m.put("date.choose", "Choose date and time"); m.put("date.chooseDate", "Choose date"); m.put("date.keyboardHelp", "Arrow keys adjust the time fields");
+        m.put("date.second", "Second");
+        String[] months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+        for (int i = 0; i < months.length; i++) m.put("date.month." + (i + 1), months[i]);
+        String[] weekdays = {"M", "T", "W", "T", "F", "S", "S"};
+        for (int i = 0; i < weekdays.length; i++) m.put("date.weekday." + i, weekdays[i]);
+        m.put("action.cancel", "Cancel"); m.put("action.confirm", "Confirm"); m.put("action.continue", "Continue");
+        m.put("empty.heading", "No data"); m.put("empty.description", "There is nothing to show here yet.");
+        m.put("file.gridView", "Grid view"); m.put("file.listView", "List view");
+        m.put("date.previous", "Previous period"); m.put("date.next", "Next period");
+        m.put("color.choose", "Choose color"); m.put("color.title", "Color"); m.put("color.hex", "Hex");
+        m.put("color.editPresets", "Edit colors"); m.put("color.editingPresets", "Tap a color to save");
+        m.put("settings.title", "Workspace preferences"); m.put("settings.description", "A workspace that feels like your own.");
+        m.put("settings.appearance", "Appearance"); m.put("settings.reduceMotion", "Reduce animations");
+        m.put("settings.uiScale", "UI scale"); m.put("settings.fontScale", "Font scale");
+        m.put("settings.paddingScale", "Padding"); m.put("settings.marginScale", "Margins");
+        m.put("settings.gapScale", "Gaps"); m.put("settings.language", "Language"); m.put("settings.done", "Done");
+        m.put("settings.metricsHint", "Typography updates across the interface. Padding and margin helpers affect application layouts live.");
+        m.put("chart.series", "Series {0}"); m.put("chart.cell", "Cell {0}, {1}"); m.put("chart.more", "+{0} more");
+        m.put("graph.editNode", "Edit node"); m.put("graph.editEdge", "Edit connection");
+        m.put("graph.title", "Title"); m.put("graph.description", "Description");
+        m.put("graph.addNode", "Add node"); m.put("graph.newNode", "New node");
+        m.put("graph.delete", "Delete"); m.put("graph.duplicate", "Duplicate");
+        m.put("graph.fit", "Fit content"); m.put("graph.select", "Select all");
+        m.put("graph.undo", "Undo"); m.put("graph.redo", "Redo"); m.put("graph.connect", "Connect selected nodes");
+        m.put("graph.addChild", "Add child"); m.put("graph.addSibling", "Add sibling");
+        m.put("graph.fold", "Fold / unfold"); m.put("graph.addStep", "Add step");
+        m.put("graph.newIdea", "New idea"); m.put("graph.newWorkflowStep", "New step");
+        m.put("graph.addRoot", "Add topic"); m.put("graph.collapse", "Collapse"); m.put("graph.expand", "Expand");
+        m.put("graph.addStart", "Add start"); m.put("graph.addTask", "Add task"); m.put("graph.addDecision", "Add decision");
+        m.put("graph.addEnd", "Add end"); m.put("graph.addSubprocess", "Add subprocess");
+        m.put("graph.arrange", "Auto layout"); m.put("graph.copy", "Copy"); m.put("graph.paste", "Paste");
+        m.put("graph.boxSelect", "Box selection"); m.put("graph.connectFromNode", "Connect from this node");
+        m.put("graph.tools", "Editing and view tools");
+        m.put("graph.resetPath", "Reset connection path");
+        m.put("graph.promote", "Promote branch"); m.put("graph.indent", "Indent branch");
+        m.put("graph.moveUp", "Move earlier"); m.put("graph.moveDown", "Move later");
+        m.put("graph.makeRoot", "Detach as root"); m.put("graph.dropAsChild", "Drop as child");
+        m.put("graph.dropBefore", "Insert before"); m.put("graph.dropAfter", "Insert after");
+        m.put("graph.dropRejected", "Cannot move here");
+        m.put("graph.pathHelp", "Double-click nodes and connections to edit. Drag ports to connect; drag a selected connection's handles to reshape its path. Empty-drag selects; Space/middle-drag pans. Right-click or long-press opens commands.");
+        m.put("graph.flowHelp", "Double-click a symbol or connection to edit. Drag ports to connect; select a connection and drag its control points or midpoint to reshape it. Space/middle-drag pans; Ctrl/Cmd + wheel or pinch zooms.");
+        m.put("graph.mindMapHelp", "Double-click or F2 edits an idea. Tab adds a child; Enter adds a sibling. Drop a branch on another topic to reparent; drop at its edge to reorder. Alt + arrow keys edit the hierarchy. Right-click or long-press opens the same commands.");
+        return m;
+    }
+
+    private static Map<String, String> simplifiedChinese() {
+        Map<String, String> m = new HashMap<String, String>();
+        m.put("window.defaultTitle", "窗口"); m.put("window.minimize", "最小化");
+        m.put("window.maximize", "最大化"); m.put("window.restore", "还原"); m.put("window.close", "关闭");
+        m.put("input.enterText", "输入文本"); m.put("input.textArea", "文本区域");
+        m.put("input.number", "数字"); m.put("input.clear", "清除");
+        m.put("input.cut", "剪切"); m.put("input.copy", "复制");
+        m.put("input.paste", "粘贴"); m.put("input.selectAll", "全选");
+        m.put("markdown.openLink", "打开链接"); m.put("markdown.copyLink", "复制链接地址");
+        m.put("markdown.simulateTouch", "模拟触摸选择");
+        m.put("markdown.selectionHelp", "鼠标：拖动选字，双击选词，三击选段。触摸：滑动滚动，长按后拖动手柄调整选区。右键菜单或触摸浮动工具栏可复制文字。");
+        m.put("demo.simulateTouch", "模拟触摸");
+        m.put("demo.input.projectName", "项目名称"); m.put("demo.input.namePlaceholder", "为项目起一个名字");
+        m.put("demo.input.searchPlaceholder", "搜索内容…"); m.put("demo.input.notePlaceholder", "写一条笔记…");
+        m.put("carousel.previous", "上一页"); m.put("carousel.next", "下一页"); m.put("carousel.page", "第 {0} 页，共 {1} 页");
+        m.put("demo.platformBackend", "平台后端");
+        m.put("rating.value", "{0} 分，满分 {1} 分");
+        m.put("demo.rating.title", "评分"); m.put("demo.rating.description", "支持半星、指针预览与键盘操作的评分组件。");
+        m.put("demo.rating.help", "轻点星星或横向拖动评分。左右方向键调整半星，Home 清空；再次轻点当前值也可清空。");
+        m.put("demo.carousel.title", "轮播容器"); m.put("demo.carousel.description", "自定义内容页面，支持横向滑动、分页按钮和键盘导航。");
+        m.put("demo.carousel.slide1", "构建你的工作空间"); m.put("demo.carousel.detail1", "每页可以放入自定义组件。调整预览宽度后，页面会同步适应可视区域。");
+        m.put("demo.carousel.slide2", "触摸与键盘"); m.put("demo.carousel.detail2", "横向滑动切换页面；纵向滑动仍交给外层页面滚动。");
+        m.put("demo.carousel.slide3", "保留操作控制"); m.put("demo.carousel.detail3", "使用分页点或箭头按钮切换。可选自动播放在悬停、聚焦或触摸时暂停。");
+        m.put("demo.grid.title", "响应式网格"); m.put("demo.grid.description", "等宽列随空间自动调整，按当前宽度测量换行内容和每行高度。");
+        m.put("demo.grid.item1", "统一设计参数"); m.put("demo.grid.detail1", "主题、文字和间距都使用应用的统一配置。");
+        m.put("demo.grid.item2", "自适应列数"); m.put("demo.grid.detail2", "保留可读的最小列宽，手机窄屏自动改为单列。");
+        m.put("demo.grid.item3", "内容自然换行"); m.put("demo.grid.detail3", "中文、彩色表情 👩‍💻 与大字号共同决定每行需要的高度。");
+        m.put("demo.grid.item4", "自定义内容"); m.put("demo.grid.detail4", "卡片、表单和其他交互控件都能放入网格中。");
+        m.put("demo.grid.help", "调整窗口或在设置中修改字号与间距；隐藏项自动收起，每行内容始终居顶。");
+        m.put("demo.wrap.title", "自动折行布局"); m.put("demo.wrap.description", "按操作项的自然宽度换行，避免按钮横向挤出。");
+        m.put("demo.wrap.review", "检查"); m.put("demo.wrap.export", "导出报告"); m.put("demo.wrap.publish", "发布更改"); m.put("demo.wrap.archive", "归档");
+        m.put("demo.wrap.action", "已选择“{0}”"); m.put("demo.wrap.help", "翻译和字号变化后重新折行。每行支持左对齐、居中、右对齐及两端分布。");
+        m.put("demo.input.mobileTitle", "移动端与安全输入");
+        m.put("demo.input.mobileDescription", "指定输入键盘，切换密码可见性，同时保留光标和选区。");
+        m.put("demo.input.email", "电子邮箱"); m.put("demo.input.emailPlaceholder", "name@example.com");
+        m.put("demo.input.pin", "六位数字密码"); m.put("demo.input.pinPlaceholder", "仅限数字，最多 6 位");
+        m.put("demo.input.password", "密码"); m.put("demo.input.passwordPlaceholder", "输入密码");
+        m.put("demo.input.showPassword", "显示"); m.put("demo.input.hidePassword", "隐藏");
+        m.put("demo.input.secureHelp", "显示密码时保留光标和选区。密码输入始终禁用复制、剪切、文字放大镜和自动纠错。");
+        m.put("demo.input.keyboardHelp", "手机上点击邮箱或数字密码可使用对应键盘；选中文字时切换输入法，再继续编辑或滚动。桌面端可打开模拟触摸，用鼠标体验光标和选区手柄。");
+        m.put("demo.input.gestureHelp", "鼠标：拖动或双击选字，右键打开编辑菜单。触摸：轻点定位光标，拖动单光标手柄微调；长按选词，拖动选区手柄调整，松手自动显示编辑菜单。在已有选区内长按会保留原选区。");
+        m.put("demo.input.multilineHelp", "触摸：滑动滚动，长按选词，拖动手柄跨行选字。拖选时显示放大镜，停在边缘可连续选取，松手自动显示编辑菜单。普通滑动到边缘后，剩余滚动交给外层页面。");
+        m.put("demo.input.noteSample", "# 欢迎\n你好，世界！ 👩🏽‍💻\n让每一个想法都有舒适的空间。\n\n用鼠标拖动选择这句话。\n开启触摸模式后长按选字。\n拖动手柄调整跨行选区。\n在编辑器内上下滑动。\nCtrl/Cmd+A 可全选。\nCtrl/Cmd+Z 可撤销编辑。\n试试彩色表情：👨‍👩‍👧‍👦 🇨🇳\n笔记到这里结束。");
+        m.put("demo.alert.savedTitle", "更改已保存"); m.put("demo.alert.savedDescription", "项目内容已更新。");
+        m.put("demo.alert.reviewTitle", "请检查设置"); m.put("demo.alert.reviewDescription", "继续之前，请检查部署设置。");
+        m.put("demo.alert.dismissed", "通知已关闭");
+        m.put("demo.empty.title", "这里还没有内容"); m.put("demo.empty.description", "创建一个项目，让它出现在此列表中。");
+        m.put("demo.empty.create", "创建项目"); m.put("demo.empty.created", "可以开始创建第一个项目了");
+        m.put("demo.tree.open", "在编辑器中打开"); m.put("demo.tree.opened", "已打开 {0}");
+        m.put("demo.tree.pin", "固定到侧边栏"); m.put("demo.tree.pinned", "已固定到侧边栏"); m.put("demo.tree.unpinned", "已从侧边栏移除");
+        m.put("demo.tree.copyPath", "复制路径"); m.put("demo.tree.pathCopied", "路径已复制到剪贴板");
+        m.put("demo.tree.expandAll", "全部展开"); m.put("demo.tree.collapseAll", "全部折叠");
+        m.put("demo.tree.gestureHelp", "单击选中，使用展开箭头或方向键展开层级；上下拖动浏览。鼠标右键或触摸模式下长按，可打开节点菜单。");
+        m.put("file.choose", "选择文件"); m.put("file.chooseFolder", "选择文件夹…");
+        m.put("file.open", "选择文件…"); m.put("file.name", "文件名");
+        m.put("file.empty", "此文件夹为空"); m.put("file.unavailable", "无法访问此文件夹");
+        m.put("file.noLocations", "没有可用位置"); m.put("file.parentUnavailable", "无法访问上级文件夹");
+        m.put("file.chooseFolderFirst", "请先选择文件夹"); m.put("file.today", "今天");
+        m.put("file.cancel", "取消"); m.put("file.done", "完成"); m.put("file.locations", "位置");
+        m.put("file.folderTitle", "选择文件夹"); m.put("file.saveTitle", "保存文件"); m.put("file.openTitle", "打开文件");
+        m.put("file.currentFolder", "当前文件夹"); m.put("file.availableLocations", "可用位置");
+        m.put("file.filename", "文件名"); m.put("file.itemCount", "{0} 个项目"); m.put("file.itemCount.one", "{0} 个项目");
+        m.put("file.up", "上一级"); m.put("file.chooseAction", "选择"); m.put("file.saveAction", "保存"); m.put("file.openAction", "打开");
+        m.put("file.noFiles", "没有符合筛选条件的文件"); m.put("file.hidden", "显示隐藏文件");
+        m.put("file.search", "搜索文件和文件夹"); m.put("file.folder", "文件夹"); m.put("file.file", "文件");
+        m.put("date.chooseTime", "选择时间"); m.put("date.hour", "小时"); m.put("date.minute", "分钟");
+        m.put("date.today", "今天"); m.put("date.cancel", "取消"); m.put("date.done", "完成");
+        m.put("date.rangeStart", "开始"); m.put("date.rangeEnd", "结束");
+        m.put("date.choose", "选择日期和时间"); m.put("date.chooseDate", "选择日期"); m.put("date.keyboardHelp", "使用方向键调整时间");
+        m.put("date.second", "秒");
+        String[] months = {"一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"};
+        for (int i = 0; i < months.length; i++) m.put("date.month." + (i + 1), months[i]);
+        String[] weekdays = {"一", "二", "三", "四", "五", "六", "日"};
+        for (int i = 0; i < weekdays.length; i++) m.put("date.weekday." + i, weekdays[i]);
+        m.put("action.cancel", "取消"); m.put("action.confirm", "确定"); m.put("action.continue", "继续");
+        m.put("empty.heading", "暂无数据"); m.put("empty.description", "这里暂时没有可显示的内容。");
+        m.put("file.gridView", "网格视图"); m.put("file.listView", "列表视图");
+        m.put("date.previous", "上一页"); m.put("date.next", "下一页");
+        m.put("color.choose", "选择颜色"); m.put("color.title", "颜色"); m.put("color.hex", "十六进制");
+        m.put("color.editPresets", "编辑预设"); m.put("color.editingPresets", "点选颜色以保存");
+        m.put("settings.title", "工作区偏好设置"); m.put("settings.description", "打造符合你习惯的工作区。");
+        m.put("settings.appearance", "外观"); m.put("settings.reduceMotion", "减少动画");
+        m.put("settings.uiScale", "界面缩放"); m.put("settings.fontScale", "字体缩放");
+        m.put("settings.paddingScale", "内边距"); m.put("settings.marginScale", "外边距");
+        m.put("settings.gapScale", "间距"); m.put("settings.language", "语言"); m.put("settings.done", "完成");
+        m.put("settings.metricsHint", "字体会实时更新。内边距与外边距工具会实时影响应用布局。");
+        m.put("chart.series", "系列 {0}"); m.put("chart.cell", "单元格 {0}，{1}"); m.put("chart.more", "另有 {0} 项");
+        m.put("graph.editNode", "编辑节点"); m.put("graph.editEdge", "编辑连线");
+        m.put("graph.title", "标题"); m.put("graph.description", "说明");
+        m.put("graph.addNode", "添加节点"); m.put("graph.newNode", "新节点");
+        m.put("graph.delete", "删除"); m.put("graph.duplicate", "创建副本");
+        m.put("graph.fit", "适应内容"); m.put("graph.select", "全选");
+        m.put("graph.undo", "撤销"); m.put("graph.redo", "重做"); m.put("graph.connect", "连接已选节点");
+        m.put("graph.addChild", "添加子节点"); m.put("graph.addSibling", "添加同级节点");
+        m.put("graph.fold", "折叠 / 展开"); m.put("graph.addStep", "添加步骤");
+        m.put("graph.newIdea", "新想法"); m.put("graph.newWorkflowStep", "新步骤");
+        m.put("graph.addRoot", "添加主题"); m.put("graph.collapse", "折叠"); m.put("graph.expand", "展开");
+        m.put("graph.addStart", "添加开始"); m.put("graph.addTask", "添加任务"); m.put("graph.addDecision", "添加判断");
+        m.put("graph.addEnd", "添加结束"); m.put("graph.addSubprocess", "添加子流程");
+        m.put("graph.arrange", "自动布局"); m.put("graph.copy", "复制"); m.put("graph.paste", "粘贴");
+        m.put("graph.boxSelect", "框选模式"); m.put("graph.connectFromNode", "从此节点连接");
+        m.put("graph.tools", "编辑与视图工具");
+        m.put("graph.resetPath", "重置连线路径");
+        m.put("graph.promote", "提升分支"); m.put("graph.indent", "缩进分支");
+        m.put("graph.moveUp", "向前移动"); m.put("graph.moveDown", "向后移动");
+        m.put("graph.makeRoot", "脱离为根主题"); m.put("graph.dropAsChild", "放置为子分支");
+        m.put("graph.dropBefore", "插入之前"); m.put("graph.dropAfter", "插入之后");
+        m.put("graph.dropRejected", "不能移动到这里");
+        m.put("graph.pathHelp", "双击节点或连线进行编辑。拖动端口连接；选中连线后拖动手柄调整路径。空白处拖动框选；空格或鼠标中键拖动画布。右键或长按打开命令菜单。");
+        m.put("graph.flowHelp", "双击图形或连线进行编辑。拖动端口连接；选中连线后拖动控制点或中点调整路径。空格或鼠标中键平移；Ctrl/Cmd 加滚轮或双指捏合缩放。");
+        m.put("graph.mindMapHelp", "双击或 F2 编辑主题。Tab 添加子主题，Enter 添加同级主题。将分支拖到主题中央可改挂，拖到边缘可排序。Alt 加方向键调整层级；右键或长按打开相同命令。");
+        return m;
+    }
+}

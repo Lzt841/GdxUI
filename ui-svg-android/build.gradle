@@ -1,0 +1,51 @@
+apply plugin: 'com.android.library'
+apply plugin: 'maven-publish'
+
+repositories { google() }
+
+android {
+  namespace = 'com.lzt841.gdxui.svg.android'
+  compileSdk = 35
+  useLibrary 'android.test.runner'
+  useLibrary 'android.test.base'
+  defaultConfig {
+    minSdk = 21
+    targetSdk = 35
+    testInstrumentationRunner = 'android.test.InstrumentationTestRunner'
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+  publishing {
+    singleVariant('release') {
+      withSourcesJar()
+      withJavadocJar()
+    }
+  }
+}
+
+dependencies {
+  api project(':ui')
+  implementation 'com.caverock:androidsvg-aar:1.4'
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.encoding = 'UTF-8'
+  options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+afterEvaluate {
+  publishing {
+    publications {
+      library(MavenPublication) {
+        from components.release
+        artifactId = project.name
+        pom {
+          name = 'GdxUI Android SVG adapter'
+          description = 'AndroidSVG-backed SVG parsing and rendering for GdxUI Android applications.'
+        }
+      }
+    }
+  }
+}

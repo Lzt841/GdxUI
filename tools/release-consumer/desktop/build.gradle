@@ -1,0 +1,7 @@
+plugins { id 'java-library' }
+
+dependencies {
+  ['ui', 'ui-editor', 'ui-freetype', 'ui-lwjgl3', 'ui-markdown-commonmark', 'ui-svg-batik'].each { module ->
+    implementation "${rootProject.releaseGroup}:${module}:${rootProject.releaseVersion}"
+  }
+}

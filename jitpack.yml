@@ -1,0 +1,6 @@
+jdk:
+  - openjdk17
+before_install:
+  - bash tools/prepare-jitpack.sh
+install:
+  - ./gradlew build publishToMavenLocal -PlibraryOnly=true -Pgroup="$GROUP.$ARTIFACT" -Pversion="$VERSION" --console=plain --max-workers=2

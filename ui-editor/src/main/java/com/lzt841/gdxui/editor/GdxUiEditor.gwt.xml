@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module>
+  <inherits name="com.badlogic.gdx" />
+  <inherits name="com.lzt841.gdxui.GdxUi" />
+  <inherits name="com.lzt841.GdxCodeEditor" />
+  <source path="" />
+</module>

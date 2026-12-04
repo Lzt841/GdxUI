@@ -1,0 +1,23 @@
+// .\gradlew.bat -I tools/svg-vector-qa.gradle :lwjgl3:svgVectorQa -PdesktopOnly=true
+gradle.projectsEvaluated {
+    def desktopProject = gradle.rootProject.project(':lwjgl3')
+    def qaClasses = gradle.rootProject.layout.buildDirectory.dir('classes/svg-vector-qa')
+    def compileQa = desktopProject.tasks.register('compileSvgVectorQa', JavaCompile) {
+        dependsOn desktopProject.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/SvgVectorQaLauncher.java')
+        classpath = desktopProject.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(qaClasses)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktopProject.tasks.register('svgVectorQa', JavaExec) {
+        dependsOn compileQa
+        group = 'verification'
+        description = 'Captures direct GPU vector geometry, SMIL seeking, clipping and zoom.'
+        classpath = desktopProject.files(qaClasses) + desktopProject.sourceSets.main.runtimeClasspath
+        mainClass.set('SvgVectorQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/svg-vector').absolutePath,
+            gradle.rootProject.file('tools/fixtures/vector-qa.svg').absolutePath
+    }
+}

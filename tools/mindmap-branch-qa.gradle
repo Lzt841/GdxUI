@@ -1,0 +1,35 @@
+// Dedicated mind-map fixtures, run serially to keep native GL contexts isolated.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/mindmap-branch-qa')
+    def compileQa = desktop.tasks.register('compileMindMapBranchQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/MindMapBranchQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def desktopQa = desktop.tasks.register('mindMapBranchQaDesktop', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('MindMapBranchQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '1000', '720', gradle.rootProject.file('build/visual-qa/mindmap-branches/1000x720').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    def phoneQa = desktop.tasks.register('mindMapBranchQaPhone', JavaExec) {
+        dependsOn compileQa
+        mustRunAfter desktopQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('MindMapBranchQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '360', '640', gradle.rootProject.file('build/visual-qa/mindmap-branches/360x640').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    desktop.tasks.register('mindMapBranchQa') {
+        dependsOn desktopQa, phoneQa
+        group = 'verification'
+        description = 'Validates mind-map branch editing with actual mouse/touch Stage input and GL captures.'
+    }
+}

@@ -1,0 +1,19 @@
+plugins { id 'com.android.library' }
+
+android {
+  namespace = 'com.lzt841.gdxui.releaseconsumer'
+  compileSdk = 35
+  defaultConfig { minSdk = 21 }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+dependencies {
+  ['ui-android', 'ui-svg-android', 'ui-freetype', 'ui-markdown-commonmark'].each { module ->
+    implementation "${rootProject.releaseGroup}:${module}:${rootProject.releaseVersion}"
+  }
+}

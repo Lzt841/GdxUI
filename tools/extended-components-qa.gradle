@@ -1,0 +1,32 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/extended-components-qa')
+    def compileQa = desktop.tasks.register('compileExtendedComponentsQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ExtendedComponentsQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def fixtures = []
+    [[900, 800], [390, 844], [320, 640]].each { dimensions ->
+        def task = desktop.tasks.register("extendedComponentsQa${dimensions[0]}", JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('ExtendedComponentsQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            args dimensions[0].toString(), dimensions[1].toString(),
+                gradle.rootProject.file("build/visual-qa/extended-components/${dimensions[0]}x${dimensions[1]}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+        if (!fixtures.isEmpty()) { def previous = fixtures.last(); task.configure { mustRunAfter previous } }
+        fixtures.add(task)
+    }
+    desktop.tasks.register('extendedComponentsQa') {
+        dependsOn fixtures
+        group = 'verification'
+        description = 'Real GL interaction and responsive geometry checks for grid, wrap, rating and carousel.'
+    }
+}

@@ -1,0 +1,42 @@
+apply plugin: 'java-library'
+apply plugin: 'maven-publish'
+
+java {
+    withSourcesJar()
+    withJavadocJar()
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release.set(8)
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+dependencies {
+    api project(':ui')
+    api "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test { useJUnitPlatform() }
+
+publishing {
+    publications {
+        library(MavenPublication) {
+            from components.java
+            artifactId = project.name
+            pom {
+                name = 'GdxUI FreeType fonts'
+                description = 'Incremental FreeType font generation and glyph atlas support for GdxUI.'
+            }
+        }
+    }
+}

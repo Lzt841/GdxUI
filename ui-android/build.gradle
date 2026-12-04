@@ -1,0 +1,52 @@
+apply plugin: 'com.android.library'
+apply plugin: 'maven-publish'
+
+repositories { google() }
+
+android {
+  namespace = 'com.lzt841.gdxui.android'
+  compileSdk = 35
+  useLibrary 'android.test.runner'
+  useLibrary 'android.test.base'
+  useLibrary 'android.test.mock'
+  defaultConfig {
+    minSdk = 21
+    targetSdk = 35
+    testInstrumentationRunner = 'android.test.InstrumentationTestRunner'
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+  publishing {
+    singleVariant('release') {
+      withSourcesJar()
+      withJavadocJar()
+    }
+  }
+}
+
+dependencies {
+  api project(':ui')
+  implementation 'androidx.core:core:1.15.0'
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.encoding = 'UTF-8'
+  options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+afterEvaluate {
+  publishing {
+    publications {
+      library(MavenPublication) {
+        from components.release
+        artifactId = project.name
+        pom {
+          name = 'GdxUI Android adapter'
+          description = 'Android text input, composition, keyboard and window inset integration for GdxUI.'
+        }
+      }
+    }
+  }
+}

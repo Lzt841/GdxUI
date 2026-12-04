@@ -1,0 +1,38 @@
+pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+}
+
+rootProject.name = 'gdxui-release-consumer'
+include 'desktop', 'ios', 'android'
+
+def releaseGroup = providers.gradleProperty('releaseGroup').getOrElse('com.github.Lzt841.GdxUI')
+def publicationRepository = providers.gradleProperty('publicationRepository').getOrElse('https://jitpack.io')
+def publicationUrl = (publicationRepository ==~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\/.*$/) ? uri(publicationRepository) : file(publicationRepository).toURI()
+
+dependencyResolutionManagement {
+  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+  repositories {
+    // Every GdxUI module must come from the repository under verification.
+    // Do not fall back to another repository when a publication is missing.
+    exclusiveContent {
+      forRepository {
+        maven {
+          name = 'gdxuiPublicationUnderTest'
+          url = publicationUrl
+        }
+      }
+      filter { includeGroup(releaseGroup) }
+    }
+    google()
+    mavenCentral()
+    // The upstream code editor is independently published on JitPack.
+    maven {
+      name = 'jitpackUpstream'
+      url = uri('https://jitpack.io')
+    }
+  }
+}

@@ -1,0 +1,31 @@
+// Real input / GL editing fixtures run in series to avoid shared output conflicts.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/graph-editing-qa')
+    def compileQa = desktop.tasks.register('compileGraphEditingQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/GraphEditingQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def desktopQa = desktop.tasks.register('graphEditingQaDesktop', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('GraphEditingQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '1000', '720', gradle.rootProject.file('build/visual-qa/editing/1000x720').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    def phoneQa = desktop.tasks.register('graphEditingQaPhone', JavaExec) {
+        dependsOn compileQa
+        mustRunAfter desktopQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('GraphEditingQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args '360', '640', gradle.rootProject.file('build/visual-qa/editing/360x640').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+    }
+    desktop.tasks.register('graphEditingQa') { dependsOn desktopQa, phoneQa; group = 'verification' }
+}
