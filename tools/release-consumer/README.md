@@ -24,6 +24,12 @@ repository before publishing, pass its absolute path or a repository URL:
   '-PpublicationRepository=D:\Project\GdxUI\build\release-repository'
 ```
 
+For `jitpack.io`, verification uses Maven POM metadata and ignores Gradle metadata
+redirection, matching the README's repository configuration. JitPack currently
+rewrites source/Javadoc classifier URLs in generated `.module` files; the actual
+classifier JARs are present. Local staging repositories retain Gradle metadata
+resolution so the original publication variants are also checked.
+
 `'-PreleaseGroup=...'` supports a fork's JitPack group. All GdxUI modules are pinned
 to the selected repository; a missing module cannot silently fall back to a
 previous local or remote build. The independent upstream code editor remains

@@ -18,7 +18,14 @@ The starter opens at a comfortable desktop size. Use the left navigation to expl
 repositories {
     google() // Android adapters and AndroidX, when used.
     mavenCentral()
-    maven { url 'https://jitpack.io' }
+    maven {
+        url 'https://jitpack.io'
+        metadataSources {
+            mavenPom()
+            artifact()
+            ignoreGradleMetadataRedirection()
+        }
+    }
 }
 
 dependencies {
@@ -31,6 +38,8 @@ dependencies {
 ```
 
 When repositories are managed centrally, put the repository declarations in `dependencyResolutionManagement.repositories` in `settings.gradle`. The version includes the Git tag's `v` prefix. Select the modules required by each platform; adding every platform adapter to a shared module mixes incompatible platform dependencies.
+
+Keep the `metadataSources` block: JitPack currently rewrites the source/Javadoc file names in generated Gradle module metadata. Reading the Maven POM avoids those incorrect documentation URLs. The main JAR/AAR files, source JARs and Javadoc JARs are published and verified separately. See [the release notes](https://github.com/Lzt841/GdxUI/releases/tag/v1.0.0) for the remote verification results.
 
 | Artifact | Packaging | Purpose |
 | --- | --- | --- |

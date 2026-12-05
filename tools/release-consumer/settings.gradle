@@ -23,6 +23,15 @@ dependencyResolutionManagement {
         maven {
           name = 'gdxuiPublicationUnderTest'
           url = publicationUrl
+          if (publicationUrl.host == 'jitpack.io') {
+            // JitPack rewrites documentation classifier URLs in .module files.
+            // Match the supported Maven POM configuration in the release docs.
+            metadataSources {
+              mavenPom()
+              artifact()
+              ignoreGradleMetadataRedirection()
+            }
+          }
         }
       }
       filter { includeGroup(releaseGroup) }

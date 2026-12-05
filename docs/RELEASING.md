@@ -10,7 +10,14 @@ Use the exact Git tag as the dependency version:
 repositories {
     google() // Required by the Android adapters.
     mavenCentral()
-    maven { url 'https://jitpack.io' }
+    maven {
+        url 'https://jitpack.io'
+        metadataSources {
+            mavenPom()
+            artifact()
+            ignoreGradleMetadataRedirection()
+        }
+    }
 }
 dependencies {
     implementation 'com.github.Lzt841.GdxUI:ui:v1.0.0'
@@ -30,6 +37,10 @@ dependencies {
 | `ui-ios` | JAR |
 
 All nine use group `com.github.Lzt841.GdxUI` and provide POM, sources and Javadoc artifacts. Internal dependencies must point at the same group, module artifact ID and tag version. Keep showcase applications out of Maven publication. Applications should select platform modules individually; the complete set is not a suitable single runtime dependency for every platform.
+
+JitPack currently rewrites documentation variant file names in Gradle `.module` metadata: source/Javadoc entries can point to the main JAR while retaining the documentation JAR's size and hashes. The `metadataSources` block above uses the correct Maven POM and classifier artifacts instead. All nine main artifacts and all eighteen source/Javadoc artifacts were downloaded and archive-checked for `v1.0.0`; its generated remote `.module` files retain this upstream limitation. Keep this compatibility setting until the remote metadata is verified to preserve classifier names.
+
+See [JitPack issue #8128](https://github.com/jitpack/jitpack.io/issues/8128) for the classifier rewrite and [Gradle's metadata source configuration](https://docs.gradle.org/current/userguide/supported_metadata_formats.html#sec:supported_metadata_sources) for the POM compatibility option.
 
 ## Prepare and validate
 
