@@ -1,0 +1,24 @@
+// .\gradlew.bat -I tools/chart-graph-performance-qa.gradle :lwjgl3:chartGraphPerformanceQa -PdesktopOnly=true
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/chart-graph-performance-qa')
+    def compileQa = desktop.tasks.register('compileChartGraphPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ChartGraphPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('chartGraphPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('ChartGraphPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/chart-graph-performance').absolutePath
+        maxHeapSize = '256m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+        group = 'verification'
+        description = 'Pixel-equivalent graph viewport culling and retained Cartesian chart text.'
+    }
+}

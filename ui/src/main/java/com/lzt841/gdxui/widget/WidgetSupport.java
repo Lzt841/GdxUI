@@ -8,6 +8,26 @@ import com.lzt841.gdxui.text.UiTextBoundary;
 final class WidgetSupport {
     private WidgetSupport() { }
 
+    /** One retained caption per owner; no global retention or lookup allocations. */
+    static final class TextFit {
+        private String source, result;
+        private float size, width;
+        private boolean medium;
+        private long generation = Long.MIN_VALUE, buildCount;
+
+        String fit(UiContext ui, String text, float size, float width, boolean medium) {
+            long current = ui.fonts().generation();
+            if (generation == current && this.size == size && this.width == width && this.medium == medium
+                && (source == text || source != null && source.equals(text))) return result;
+            result = ellipsis(ui, text, size, width, medium);
+            source = text; this.size = size; this.width = width; this.medium = medium; generation = current;
+            buildCount++;
+            return result;
+        }
+
+        long buildCount() { return buildCount; }
+    }
+
     static float alpha(Actor actor, float parentAlpha) {
         return parentAlpha * actor.getColor().a;
     }

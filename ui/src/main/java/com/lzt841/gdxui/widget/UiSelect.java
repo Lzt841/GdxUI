@@ -28,6 +28,9 @@ public class UiSelect extends UiControl {
     private int selected;
     private Popup popup;
     private Consumer<String> change;
+    private final WidgetSupport.TextFit textFit = new WidgetSupport.TextFit();
+    private float preferredWidth;
+    private long preferredWidthGeneration = Long.MIN_VALUE, preferredWidthBuildCount;
     public UiSelect(UiContext ui, String... items) {
         super(ui);
         if (items == null || items.length == 0) throw new IllegalArgumentException("Select requires at least one item");
@@ -85,14 +88,23 @@ public class UiSelect extends UiControl {
     @Override public boolean remove() { close(); return super.remove(); }
     @Override protected void interactionCancelled() { close(); }
     @Override protected void activated() { if (isOpen()) close(); else open(); super.activated(); }
-    @Override public float getPrefWidth() { float width = 160; for (String item : items) width = Math.max(width, ui.fonts().width(item, UiTokens.FONT_BODY) + 48); return width; }
+    @Override public float getPrefWidth() {
+        long generation = ui.fonts().generation();
+        if (preferredWidthGeneration != generation) {
+            float width = 160;
+            for (String item : items) width = Math.max(width, ui.fonts().width(item, UiTokens.FONT_BODY) + 48);
+            preferredWidth = width; preferredWidthGeneration = generation; preferredWidthBuildCount++;
+        }
+        return preferredWidth;
+    }
+    long preferredWidthBuildCount() { return preferredWidthBuildCount; }
     @Override public float getPrefHeight() { return UiTokens.HEIGHT_CONTROL; }
     @Override public void draw(Batch batch, float parentAlpha) {
         float alpha = WidgetSupport.alpha(this, parentAlpha) * (isDisabled() ? .43f : 1);
         ui.renderer().roundRect(batch, getX(), getY(), getWidth(), getHeight(), UiTokens.RADIUS_CONTROL, stateColor(ui.theme().control, ui.theme().hover, ui.theme().surfaceAlt), alpha);
         ui.renderer().border(batch, getX(), getY(), getWidth(), getHeight(), UiTokens.RADIUS_CONTROL, UiTokens.BORDER_WIDTH,
             isOpen() ? ui.theme().accent : interactionColor(ui.theme().border, ui.theme().muted, ui.theme().accent), alpha);
-        ui.fonts().draw(batch, WidgetSupport.ellipsis(ui, getSelected(), UiTokens.FONT_BODY, getWidth() - 44), getX() + 12,
+        ui.fonts().draw(batch, textFit.fit(ui, getSelected(), UiTokens.FONT_BODY, getWidth() - 44, false), getX() + 12,
             ui.fonts().centeredBaseline(getY(), getHeight(), UiTokens.FONT_BODY), UiTokens.FONT_BODY, ui.theme().text, alpha);
         ui.renderer().icon(batch, UiIcon.CHEVRON_DOWN, getX() + getWidth() - 27, getY() + (getHeight() - 14) / 2, 14, ui.theme().muted, alpha);
         drawFocus(batch, alpha, 7);

@@ -13,6 +13,10 @@ import com.lzt841.gdxui.svg.SvgVectorDocument;
 import com.lzt841.gdxui.svg.batik.BatikSvgRasterizer;
 import com.lzt841.gdxui.svg.batik.BatikSvgVectorDocument;
 import com.lzt841.gdxui.widget.UiButton;
+import com.lzt841.gdxui.widget.*;
+import com.lzt841.gdxui.layout.*;
+import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.utils.Align;
 
 /** Compile-only consumer: these methods are never invoked by verification. */
 public final class DesktopConsumer {
@@ -20,6 +24,20 @@ public final class DesktopConsumer {
 
     public static UiButton button(UiContext ui) {
         return new UiButton(ui, "Confirm", UiButton.Variant.PRIMARY);
+    }
+
+    /** Compile the new API against published artifacts, without project substitution. */
+    public static Actor[] additions(UiContext ui) {
+        UiTreeSelect select = new UiTreeSelect(ui, new UiTreeSelect.Node("core", "Core")).selectedKey("core");
+        UiTransfer transfer = new UiTransfer(ui).items(new UiTransfer.Item("core", "Core")).targetKeys("core");
+        return new Actor[]{
+            new UiForm(ui).addItem(new UiFormItem(ui, "Name", new UiTextField(ui)).required(true)),
+            new UiRangeSlider(ui, 0, 100, 1, 20, 80), new UiDropdown(ui, "Actions"), new UiDescriptions(ui).put("Version", "1.1.0"),
+            new UiStatistic(ui, "Count", "12"), new UiResult(ui, UiResult.Status.SUCCESS, "Ready", "Published"),
+            select, transfer, new UiFlexLayout(ui).add(new UiButton(ui, "Grow"), 1),
+            new UiStackLayout(ui).add(new UiButton(ui, "Overlay"), Align.topRight),
+            new UiAspectRatio(ui, new UiButton(ui, "Preview"), 16f / 9f)
+        };
     }
 
     public static void installAdapters() {

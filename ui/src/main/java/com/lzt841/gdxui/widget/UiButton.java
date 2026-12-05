@@ -22,6 +22,7 @@ public class UiButton extends UiControl {
     private boolean selected;
     private String localizationKey;
     private float fontSize = UiTokens.FONT_BODY;
+    private final WidgetSupport.TextFit textFit = new WidgetSupport.TextFit();
 
     public UiButton(UiContext ui, String text) { this(ui, text, Variant.SECONDARY); }
     public UiButton(UiContext ui, String text, Variant variant) {
@@ -76,7 +77,7 @@ public class UiButton extends UiControl {
         refreshLocalizedText();
         boolean leading = icon != null || indicator != null;
         return Math.max(36, ui.fonts().mediumWidth(text, fontSize) + (leading && !text.isEmpty() ? 24 : leading ? 16 : 0)
-            + (trailingIcon == null ? 28 : 40));
+            + (trailingIcon == null ? 28 : 44));
     }
     @Override public float getPrefHeight() { return UiTokens.HEIGHT_CONTROL; }
     private void refreshLocalizedText() {
@@ -105,7 +106,7 @@ public class UiButton extends UiControl {
         boolean leading = indicator != null || icon != null;
         float leadingWidth = leading ? (text.isEmpty() ? 16 : 24) : 0;
         float contentLeft = x + 12, contentRight = x + width - (trailingIcon == null ? 12 : 32);
-        String shownText = WidgetSupport.ellipsisMedium(ui, text, fontSize, Math.max(0, contentRight - contentLeft - leadingWidth));
+        String shownText = textFit.fit(ui, text, fontSize, Math.max(0, contentRight - contentLeft - leadingWidth), true);
         if (leading && shownText.isEmpty()) leadingWidth = 16;
         float contentWidth = leadingWidth + ui.fonts().mediumWidth(shownText, fontSize);
         float textX = leftAligned ? contentLeft : contentLeft + (contentRight - contentLeft - contentWidth) * .5f;

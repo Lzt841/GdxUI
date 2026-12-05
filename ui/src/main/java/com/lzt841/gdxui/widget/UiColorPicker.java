@@ -29,6 +29,8 @@ public final class UiColorPicker extends UiButton {
         Color.valueOf("#2D9FB0"), Color.valueOf("#202633"), Color.WHITE, Color.BLACK
     };
     private Color value = new Color(0x7357E8FF);
+    private float captionRed = Float.NaN, captionGreen, captionBlue, captionAlpha;
+    private String caption;
     private Color[] swatches = copy(DEFAULT_SWATCHES);
     private final Map<String, Color> namedPresets = new LinkedHashMap<>();
     private Consumer<Color> change;
@@ -161,10 +163,17 @@ public final class UiColorPicker extends UiButton {
     }
 
     @Override public void draw(Batch batch, float parentAlpha) {
-        setText(toHex(value));
+        setText(caption());
         accessibleName(ui.tr("color.choose"));
         indicator(value).selected(isOpen());
         super.draw(batch, parentAlpha);
+    }
+    String caption() {
+        if (caption == null || captionRed != value.r || captionGreen != value.g || captionBlue != value.b || captionAlpha != value.a) {
+            caption = toHex(value);
+            captionRed = value.r; captionGreen = value.g; captionBlue = value.b; captionAlpha = value.a;
+        }
+        return caption;
     }
     @Override public float getPrefWidth() { return 176; }
     @Override public float getPrefHeight() { return UiTokens.HEIGHT_CONTROL; }

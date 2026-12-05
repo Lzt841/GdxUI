@@ -6,6 +6,47 @@ import com.lzt841.gdxui.UiEmojiRenderer;
 public final class UiTextBoundary {
     private UiTextBoundary() { }
 
+    /**
+     * A per-document index for repeated caret/word navigation. Retains only the
+     * current immutable string; edits and undo/redo replace the indexed source.
+     * Unlike repeatedly calling the static convenience methods, walking a word
+     * does not rescan and allocate arrays for the complete document per cluster.
+     */
+    public static final class Index {
+        private String source;
+        private int[] offsets;
+        private long builds;
+
+        private int[] offsets(String text) {
+            if (source != text || offsets == null) {
+                offsets = boundaries(text); source = text; builds++;
+            }
+            return offsets;
+        }
+        private int atOrBefore(String text, int index) {
+            int[] values = offsets(text);
+            int position = clamp(index, textLength(text));
+            int found = java.util.Arrays.binarySearch(values, position);
+            return found >= 0 ? found : -found - 2;
+        }
+        public int floor(String text, int index) { return offsets(text)[atOrBefore(text, index)]; }
+        public int ceil(String text, int index) {
+            int before = atOrBefore(text, index);
+            int position = clamp(index, textLength(text));
+            return offsets[before] == position ? position : offsets[Math.min(before + 1, offsets.length - 1)];
+        }
+        public int previous(String text, int index) {
+            int before = atOrBefore(text, index);
+            if (offsets[before] == clamp(index, textLength(text))) before = Math.max(0, before - 1);
+            return offsets[before];
+        }
+        public int next(String text, int index) {
+            return offsets(text)[Math.min(atOrBefore(text, index) + 1, offsets.length - 1)];
+        }
+        /** Number of index builds, useful for deterministic performance checks. */
+        public long getBuildCount() { return builds; }
+    }
+
     public static int[] boundaries(String text) {
         if (text == null || text.length() == 0) return new int[] {0};
         int codePoints = Character.codePointCount(text, 0, text.length());

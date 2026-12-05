@@ -26,6 +26,10 @@ import com.lzt841.gdxui.graph.UiWorkflow;
 import com.lzt841.gdxui.layout.UiSplitPane;
 import com.lzt841.gdxui.layout.UiResponsiveGrid;
 import com.lzt841.gdxui.layout.UiWrapLayout;
+import com.lzt841.gdxui.layout.UiFlexLayout;
+import com.lzt841.gdxui.layout.UiStackLayout;
+import com.lzt841.gdxui.layout.UiAspectRatio;
+import com.badlogic.gdx.utils.Align;
 import com.lzt841.gdxui.widget.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -324,6 +328,9 @@ public final class ComponentGallery extends Table implements Disposable {
         Table grid = new Table(); List<Demo> demos = new ArrayList<Demo>();
         demos.add(new Demo("Buttons", "Actions with just the right amount of emphasis.", "Inputs", UiIcon.COMMAND, this::buttonsDemo, "new UiButton(ui, \"Create\", PRIMARY)"));
         demos.add(new Demo("Numeric inputs", "Precise, bounded values that stay easy to adjust.", "Inputs", UiIcon.SLIDERS, this::numberDemo, "new UiNumberField(ui, 0, 100, 1, 42)"));
+        demos.add(new Demo("Form validation", "Responsive field labels, required values and inline validation.", "Inputs", UiIcon.TYPE, this::formDemo, "new UiForm(ui).addItem(new UiFormItem(ui, label, field))"));
+        demos.add(new Demo("Range slider", "Select both endpoints with touch, pointer or keyboard.", "Inputs", UiIcon.SLIDERS, this::rangeSliderDemo, "new UiRangeSlider(ui, 0, 100, 5, 20, 80)"));
+        demos.add(new Demo("Action dropdown", "A standard button with the shared keyboard-ready action menu.", "Inputs", UiIcon.CHEVRON_DOWN, this::dropdownDemo, "new UiDropdown(ui, title, MenuItem.action(label, action))"));
         demos.add(new Demo("Segmented control", "Choose one view with a compact, keyboard-friendly switcher.", "Inputs", UiIcon.LAYOUT, this::segmentedDemo, "new UiSegmentedControl(ui, \"Day\", \"Week\", \"Month\")"));
         demos.add(new Demo("Chips", "Filter, status and removable tags with clear interaction states.", "Inputs", UiIcon.CHECK, this::chipsDemo, "new UiChip(ui, \"Ready\").tone(SUCCESS).dismissible(...)"));
         demos.add(new Demo("Accordion", "Reveal grouped settings with a deliberate animated transition.", "Inputs", UiIcon.CHEVRON_DOWN, this::accordionDemo, "new UiAccordion(ui, title, content, true)"));
@@ -370,7 +377,15 @@ public final class ComponentGallery extends Table implements Disposable {
         demos.add(new Demo("Carousel", "Swipe through custom content or use accessible page controls.", "Data display", UiIcon.CHEVRON_RIGHT, this::carouselDemo, "new UiCarousel(ui).addPage(content).loop(true)"));
         demos.add(new Demo("Responsive grid", "Columns adapt to width and preserve readable content.", "Data display", UiIcon.GRID, this::responsiveGridDemo, "new UiResponsiveGrid(ui).minColumnWidth(150).gap(12)"));
         demos.add(new Demo("Wrapping layout", "Actions and tags flow onto new lines at any text size.", "Data display", UiIcon.LAYOUT, this::wrappingDemo, "new UiWrapLayout(ui).gap(8).align(START)"));
+        demos.add(new Demo("Flex layout", "Share row or column space with explicit growth weights.", "Data display", UiIcon.LAYOUT, this::flexLayoutDemo, "new UiFlexLayout(ui).gap(8).add(first, 1).add(second, 2)"));
+        demos.add(new Demo("Stack layout", "Overlay aligned badges and actions on existing content.", "Data display", UiIcon.LAYOUT, this::stackLayoutDemo, "new UiStackLayout(ui).add(content).add(badge, Align.topRight)"));
+        demos.add(new Demo("Aspect ratio", "Keep media and previews in proportion as the window changes.", "Data display", UiIcon.LAYOUT, this::aspectRatioDemo, "new UiAspectRatio(ui, preview, 16f / 9f)"));
+        demos.add(new Demo("Tree select", "Choose a keyed hierarchy value, then confirm or cancel.", "Inputs", UiIcon.FOLDER, this::treeSelectDemo, "new UiTreeSelect(ui, root).onChange(node -> save(node.getKey()))"));
+        demos.add(new Demo("Transfer", "Move selected items between independently scrolling lists.", "Inputs", UiIcon.CHEVRON_RIGHT, this::transferDemo, "new UiTransfer(ui).items(items).targetKeys(\"ui\")"));
         demos.add(new Demo("Timeline", "Give activity a clear chronological shape.", "Data display", UiIcon.REFRESH, this::timelineDemo, "new UiTimeline(ui).addEvent(time, title)"));
+        demos.add(new Demo("Descriptions", "Readable key/value details that adapt to the available width.", "Data display", UiIcon.FILE, this::descriptionsDemo, "new UiDescriptions(ui).columns(2).put(key, value)"));
+        demos.add(new Demo("Statistic", "Show a metric, units, trend and supporting context.", "Data display", UiIcon.GRID, this::statisticDemo, "new UiStatistic(ui, label, value).trend(change, UP)"));
+        demos.add(new Demo("Result", "Explain an operation outcome and offer a useful next action.", "Feedback", UiIcon.CHECK, this::resultDemo, "new UiResult(ui, SUCCESS, title, description).addActionItem(button)"));
         demos.add(new Demo("Avatars", "Bring people and teams into the interface.", "Data display", UiIcon.COMPONENTS, this::avatarsDemo, "new UiAvatar(ui, \"AL\")"));
         demos.add(new Demo("Empty state", "Give a quiet screen a helpful next step.", "Data display", UiIcon.GRID, this::emptyDemo, "new UiEmpty(ui, title, description)"));
         demos.add(new Demo("Skeleton loading", "Suggest the shape of content while it loads.", "Data display", UiIcon.GRID, this::skeletonDemo, "new UiSkeleton(ui, UiSkeleton.Shape.TEXT)"));
@@ -406,6 +421,17 @@ public final class ComponentGallery extends Table implements Disposable {
         if ("Carousel".equals(title)) return "demo.carousel";
         if ("Responsive grid".equals(title)) return "demo.grid";
         if ("Wrapping layout".equals(title)) return "demo.wrap";
+        if ("Form validation".equals(title)) return "demo.form";
+        if ("Range slider".equals(title)) return "demo.range";
+        if ("Action dropdown".equals(title)) return "demo.dropdown";
+        if ("Descriptions".equals(title)) return "demo.descriptions";
+        if ("Statistic".equals(title)) return "demo.statistic";
+        if ("Result".equals(title)) return "demo.result";
+        if ("Flex layout".equals(title)) return "demo.flex";
+        if ("Stack layout".equals(title)) return "demo.stack";
+        if ("Aspect ratio".equals(title)) return "demo.aspect";
+        if ("Tree select".equals(title)) return "demo.treeSelect";
+        if ("Transfer".equals(title)) return "demo.transfer";
         return null;
     }
     private Table demoCard(Demo demo) {
@@ -416,13 +442,13 @@ public final class ComponentGallery extends Table implements Disposable {
         if ("Mobile & secure inputs".equals(demo.title)) title.localize("demo.input.mobileTitle");
         String extendedKey = extendedDemoKey(demo.title);
         if (extendedKey != null) title.localize(extendedKey + ".title").wrap(true);
-        heading.add(title).growX().left();
+        heading.add(title).growX().minWidth(0).left();
         heading.add(new UiBadge(ui, "LIVE", UiBadge.Tone.SUCCESS));
-        card.add(heading).growX().pad(19, 20, 0, 20); card.row();
+        card.add(heading).growX().minWidth(0).pad(19, 20, 0, 20); card.row();
         UiLabel description = muted(demo.description, 11).wrap(true);
         if ("Mobile & secure inputs".equals(demo.title)) description.localize("demo.input.mobileDescription");
         if (extendedKey != null) description.localize(extendedKey + ".description");
-        card.add(description).growX().left().pad(7, 20, 16, 20); card.row();
+        card.add(description).growX().minWidth(0).left().pad(7, 20, 16, 20); card.row();
         float previewHeight = phone() ? 204 : 132;
         if ("Empty state".equals(demo.title)) previewHeight = Math.max(previewHeight, 220 * ui.fonts().getScaleMultiplier());
         else if ("Alerts".equals(demo.title)) previewHeight = Math.max(previewHeight, 190 * ui.fonts().getScaleMultiplier());
@@ -433,7 +459,12 @@ public final class ComponentGallery extends Table implements Disposable {
         else if ("Multiline editor".equals(demo.title)) previewHeight = Math.max(previewHeight, 340 * ui.fonts().getScaleMultiplier());
         else if ("Tree navigation".equals(demo.title)) previewHeight = Math.max(previewHeight, 420 * ui.fonts().getScaleMultiplier());
         else if ("Carousel".equals(demo.title)) previewHeight = Math.max(280, 220 * ui.fonts().getScaleMultiplier());
-        if ("Responsive grid".equals(demo.title) || "Wrapping layout".equals(demo.title))
+        if ("Responsive grid".equals(demo.title) || "Wrapping layout".equals(demo.title)
+            || "Form validation".equals(demo.title) || "Range slider".equals(demo.title)
+            || "Action dropdown".equals(demo.title) || "Descriptions".equals(demo.title)
+            || "Statistic".equals(demo.title) || "Result".equals(demo.title)
+            || "Flex layout".equals(demo.title) || "Stack layout".equals(demo.title)
+            || "Aspect ratio".equals(demo.title) || "Tree select".equals(demo.title) || "Transfer".equals(demo.title))
             card.add(demo.factory.create()).growX().minWidth(0).pad(0, 20, 15, 20);
         else card.add(demo.factory.create()).height(previewHeight).growX().minWidth(0).pad(0, 20, 15, 20);
         card.row();
@@ -458,6 +489,198 @@ public final class ComponentGallery extends Table implements Disposable {
         second.add(new UiButton(ui, "").icon(UiIcon.MORE).onClick(this::showPreferences)).size(36);
         if (phone()) { demo.clearChildren(); demo.add(first).top().padRight(12); demo.add(second).top(); }
         else demo.add(second).left().padTop(13);
+        return demo;
+    }
+
+    private Table flexLayoutDemo() {
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        UiFlexLayout flex = new UiFlexLayout(ui).gap(8).align(UiFlexLayout.Align.STRETCH);
+        flex.setName("demo-flex-layout");
+        flex.add(new UiButton(ui, "").localize("demo.flex.first").onClick(() -> ui.overlays().toast(ui.tr("demo.flex.first"))), 1);
+        flex.add(new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.flex.second")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.flex.second"))), 2);
+        demo.add(flex).growX().height(44);
+        return demo;
+    }
+
+    private Table stackLayoutDemo() {
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        UiPanel base = new UiPanel(ui); base.pad(18);
+        base.add(new UiLabel(ui, "", 14).wrap(true).localize("demo.stack.content")).grow().minWidth(0);
+        UiButton action = new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.stack.action");
+        action.onClick(() -> ui.overlays().toast(ui.tr("demo.stack.clicked")));
+        UiStackLayout stack = new UiStackLayout(ui).add(base).add(action, Align.bottomRight);
+        stack.setName("demo-stack-layout");
+        demo.add(stack).growX().height(150);
+        return demo;
+    }
+
+    private Table aspectRatioDemo() {
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        UiPanel preview = new UiPanel(ui); preview.pad(12);
+        preview.add(new UiLabel(ui, "16 : 9", 24).medium()).grow();
+        UiAspectRatio ratio = new UiAspectRatio(ui, preview, 16f / 9f);
+        ratio.setName("demo-aspect-ratio");
+        demo.add(ratio).growX().height(phone() ? 170 : 190);
+        return demo;
+    }
+
+    private UiTreeSelect.Node[] treeSelectNodes() {
+        return new UiTreeSelect.Node[]{new UiTreeSelect.Node("project", ui.tr("demo.treeSelect.project"), UiIcon.FOLDER,
+            new UiTreeSelect.Node("ui", ui.tr("demo.treeSelect.ui")),
+            new UiTreeSelect.Node("platform", ui.tr("demo.treeSelect.platform"), UiIcon.FOLDER,
+                new UiTreeSelect.Node("desktop", ui.tr("demo.treeSelect.desktop")),
+                new UiTreeSelect.Node("android", "Android")))};
+    }
+
+    private Table treeSelectDemo() {
+        UiTreeSelect select = new UiTreeSelect(ui, treeSelectNodes()).localize("demo.treeSelect.placeholder");
+        select.setName("demo-tree-select");
+        select.onChange(node -> ui.overlays().toast(node == null ? ui.tr("demo.treeSelect.placeholder") : node.getLabel()));
+        Table demo = localizedDemo(() -> select.items(treeSelectNodes())); demo.defaults().minWidth(0);
+        demo.add(select).growX();
+        return demo;
+    }
+
+    private UiTransfer.Item[] transferItems() {
+        return new UiTransfer.Item[]{new UiTransfer.Item("ui", ui.tr("demo.treeSelect.ui")),
+            new UiTransfer.Item("desktop", ui.tr("demo.treeSelect.desktop")), new UiTransfer.Item("android", "Android"),
+            new UiTransfer.Item("ios", "iOS"), new UiTransfer.Item("editor", ui.tr("demo.transfer.editor")),
+            new UiTransfer.Item("locked", ui.tr("demo.transfer.locked"), true)};
+    }
+
+    private Table transferDemo() {
+        UiTransfer transfer = new UiTransfer(ui).items(transferItems()).targetKeys("ui").listHeight(150).localizeEmpty("transfer.empty");
+        transfer.setName("demo-transfer");
+        transfer.getTitleLabel(UiTransfer.Side.SOURCE).localize("transfer.source");
+        transfer.getTitleLabel(UiTransfer.Side.TARGET).localize("transfer.target");
+        transfer.getAddButton().localize("transfer.add"); transfer.getRemoveButton().localize("transfer.remove");
+        for (UiTransfer.Side side : UiTransfer.Side.values()) {
+            transfer.getSelectAllButton(side).localize("transfer.selectAll"); transfer.getClearSelectionButton(side).localize("transfer.clear");
+        }
+        Table demo = localizedDemo(() -> transfer.items(transferItems())); demo.defaults().minWidth(0);
+        demo.add(transfer).growX();
+        return demo;
+    }
+
+    private Table formDemo() {
+        UiTextField name = new UiTextField(ui, ui.tr("demo.form.placeholder"));
+        name.setName("business-form-name");
+        UiTextField email = new UiTextField(ui, "name@example.com");
+        email.setName("business-form-email");
+        UiForm form = new UiForm(ui).gap(12);
+        UiFormItem nameItem = new UiFormItem(ui, "", name).localizeLabel("demo.form.name").required(true)
+            .requiredMessage(ui.tr("demo.form.required")).help(ui.tr("demo.form.nameHelp"));
+        UiFormItem emailItem = new UiFormItem(ui, "", email).localizeLabel("demo.form.email").required(true)
+            .requiredMessage(ui.tr("demo.form.required"))
+            .validator(value -> value.indexOf('@') > 0 && value.indexOf('.', value.indexOf('@')) > value.indexOf('@') + 1
+                ? null : ui.tr("demo.form.invalidEmail"));
+        form.addItem(nameItem).addItem(emailItem);
+        Table demo = localizedDemo(() -> {
+            name.placeholder(ui.tr("demo.form.placeholder"));
+            nameItem.help(ui.tr("demo.form.nameHelp")).requiredMessage(ui.tr("demo.form.required"));
+            emailItem.requiredMessage(ui.tr("demo.form.required"));
+            if (nameItem.hasValidated()) nameItem.validateValue();
+            if (emailItem.hasValidated()) emailItem.validateValue();
+        });
+        UiWrapLayout actions = new UiWrapLayout(ui).gap(8);
+        actions.add(new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.form.submit").onClick(() -> {
+            if (form.validateForm()) ui.overlays().toast(ui.tr("demo.form.accepted"));
+        }));
+        actions.add(new UiButton(ui, "").localize("demo.form.clearErrors").onClick(form::resetValidation));
+        demo.add(form).growX(); demo.row();
+        demo.add(actions).growX().padTop(14);
+        return demo;
+    }
+
+    private Table rangeSliderDemo() {
+        UiLabel value = new UiLabel(ui, ui.tr("demo.range.value", 20, 80), 15).medium().wrap(true);
+        UiRangeSlider range = new UiRangeSlider(ui, 0, 100, 5, 20, 80);
+        Table demo = localizedDemo(() -> value.setText(ui.tr("demo.range.value", (int)range.getLowerValue(), (int)range.getUpperValue())));
+        range.setName("business-range-slider");
+        range.accessibleName(ui.tr("demo.range.title"));
+        range.onChange((lower, upper) -> value.setText(ui.tr("demo.range.value", lower.intValue(), upper.intValue())));
+        demo.add(value).growX().left(); demo.row();
+        demo.add(range).growX().height(44).padTop(8); demo.row();
+        demo.add(muted("", 11).localize("demo.range.help").wrap(true)).growX().padTop(8);
+        return demo;
+    }
+
+    private Table dropdownDemo() {
+        boolean[] enabled = {true};
+        UiDropdown dropdown = new UiDropdown(ui, "", projectActions(enabled)).localize("demo.dropdown.actions");
+        Table demo = localizedDemo(() -> dropdown.items(projectActions(enabled)));
+        dropdown.setName("business-action-dropdown");
+        demo.add(dropdown).left().maxWidth(240).growX(); demo.row();
+        demo.add(muted("", 11).localize("demo.dropdown.help").wrap(true)).growX().padTop(12);
+        return demo;
+    }
+
+    private UiOverlays.MenuItem[] projectActions(boolean[] enabled) {
+        return new UiOverlays.MenuItem[] {
+            UiOverlays.MenuItem.action(ui.tr("demo.dropdown.export"), () -> ui.overlays().toast(ui.tr("demo.dropdown.exported"))).icon(UiIcon.FILE),
+            UiOverlays.MenuItem.toggle(ui.tr("demo.dropdown.notifications"), enabled[0], value -> {
+                enabled[0] = value;
+                ui.overlays().toast(ui.tr(value ? "demo.dropdown.enabled" : "demo.dropdown.muted"));
+            }),
+            UiOverlays.MenuItem.separator(),
+            UiOverlays.MenuItem.action(ui.tr("demo.dropdown.unavailable"), () -> {}).disabled(true)
+        };
+    }
+
+    private Table descriptionsDemo() {
+        UiDescriptions details = new UiDescriptions(ui).columns(2).minColumnWidth(230);
+        details.setName("business-descriptions");
+        boolean[] updated = {false};
+        Runnable refresh = () -> details.clearEntries().put(ui.tr("demo.details.project"), "GdxUI")
+            .put(ui.tr("demo.details.platform"), "libGDX")
+            .put(ui.tr("demo.details.status"), ui.tr(updated[0] ? "demo.details.updated" : "demo.details.ready"))
+            .put(ui.tr("demo.details.note"), ui.tr("demo.details.noteValue"));
+        refresh.run();
+        Table demo = localizedDemo(refresh);
+        demo.add(details).growX(); demo.row();
+        demo.add(new UiButton(ui, "").localize("demo.details.update").onClick(() -> {
+            updated[0] = true;
+            details.setValue(ui.tr("demo.details.status"), ui.tr("demo.details.updated"));
+        })).left().padTop(14);
+        return demo;
+    }
+
+    private Table statisticDemo() {
+        UiStatistic statistic = new UiStatistic(ui, ui.tr("demo.statistic.label"), "12,480")
+            .suffix(ui.tr("demo.statistic.unit")).trend("+12.8%", UiStatistic.Trend.UP)
+            .description(ui.tr("demo.statistic.context"));
+        statistic.setName("business-statistic");
+        Table demo = localizedDemo(() -> statistic.label(ui.tr("demo.statistic.label"))
+            .suffix(ui.tr("demo.statistic.unit")).description(ui.tr("demo.statistic.context")));
+        demo.add(statistic).growX();
+        return demo;
+    }
+
+    private Table resultDemo() {
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        UiResult result = new UiResult(ui, UiResult.Status.SUCCESS, "", "").localize("demo.result.heading", "demo.result.copy");
+        result.setName("business-result");
+        result.addActionItem(new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.result.continue")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.result.opened"))))
+            .addActionItem(new UiButton(ui, "").localize("demo.result.retry").onClick(() -> {
+                result.status(UiResult.Status.INFO).localize("demo.result.review", "demo.result.copy");
+            }));
+        demo.add(result).growX();
+        return demo;
+    }
+
+    /** Refreshes sample-owned copy without rebuilding controls or losing entered values. */
+    private Table localizedDemo(final Runnable refresh) {
+        Table demo = new Table() {
+            private Locale locale = ui.localization().getLocale();
+            @Override public void act(float delta) {
+                Locale current = ui.localization().getLocale();
+                if (!locale.equals(current)) { locale = current; refresh.run(); }
+                super.act(delta);
+            }
+        };
+        demo.defaults().minWidth(0);
         return demo;
     }
 

@@ -6,6 +6,7 @@ import com.lzt841.gdxui.text.UiTextBoundary;
 /** Platform independent, multi-line editor model with selection and bounded undo history. */
 public final class TextAreaModel {
     private String text = "";
+    private final UiTextBoundary.Index graphemes = new UiTextBoundary.Index();
     private int caret;
     private int anchor;
     private int maxLength = Integer.MAX_VALUE;
@@ -62,16 +63,16 @@ public final class TextAreaModel {
     public void selectWordAt(int position) {
         int point = boundary(Math.max(0, Math.min(text.length(), position)));
         if (text.isEmpty()) { caret = anchor = 0; return; }
-        if (point == text.length()) point = UiTextBoundary.previous(text, point);
+        if (point == text.length()) point = graphemes.previous(text, point);
         boolean whitespace = Character.isWhitespace(text.codePointAt(point));
-        int start = point, end = UiTextBoundary.next(text, point);
+        int start = point, end = graphemes.next(text, point);
         while (start > 0) {
-            int previous = UiTextBoundary.previous(text, start);
+            int previous = graphemes.previous(text, start);
             if (Character.isWhitespace(text.codePointAt(previous)) != whitespace) break;
             start = previous;
         }
         while (end < text.length() && Character.isWhitespace(text.codePointAt(end)) == whitespace)
-            end = UiTextBoundary.next(text, end);
+            end = graphemes.next(text, end);
         anchor = start; caret = end;
     }
     /** Sets both selection endpoints while keeping them on Unicode grapheme boundaries. */
@@ -84,8 +85,9 @@ public final class TextAreaModel {
     /** Applies text supplied by a platform IME while retaining its selection. */
     boolean replaceExternal(String value, int nextCaret, int nextAnchor) {
         String next = limit(sanitize(value), maxLength);
-        int caretValue = UiTextBoundary.floor(next, Math.max(0, Math.min(next.length(), nextCaret)));
-        int anchorValue = UiTextBoundary.floor(next, Math.max(0, Math.min(next.length(), nextAnchor)));
+        if (next.equals(text)) next = text;
+        int caretValue = graphemes.floor(next, Math.max(0, Math.min(next.length(), nextCaret)));
+        int anchorValue = graphemes.floor(next, Math.max(0, Math.min(next.length(), nextAnchor)));
         if (next.equals(text)) {
             caret = caretValue; anchor = anchorValue; return false;
         }
@@ -119,14 +121,14 @@ public final class TextAreaModel {
         if (hasSelection()) return insert("");
         if (caret == 0) return false;
         State before = snapshot();
-        anchor = byWord ? wordBoundary(caret, -1) : UiTextBoundary.previous(text, caret);
+        anchor = byWord ? wordBoundary(caret, -1) : graphemes.previous(text, caret);
         return replace("", before);
     }
     public boolean deleteForward(boolean byWord) {
         if (hasSelection()) return insert("");
         if (caret == text.length()) return false;
         State before = snapshot();
-        anchor = byWord ? wordBoundary(caret, 1) : UiTextBoundary.next(text, caret);
+        anchor = byWord ? wordBoundary(caret, 1) : graphemes.next(text, caret);
         return replace("", before);
     }
     public void moveHorizontal(int direction, boolean byWord, boolean extendSelection) {
@@ -134,8 +136,8 @@ public final class TextAreaModel {
         if (!extendSelection && hasSelection()) { setCaret(direction < 0 ? getSelectionStart() : getSelectionEnd(), false); return; }
         int next = caret;
         if (byWord) next = wordBoundary(caret, direction);
-        else if (direction < 0 && caret > 0) next = UiTextBoundary.previous(text, caret);
-        else if (direction > 0 && caret < text.length()) next = UiTextBoundary.next(text, caret);
+        else if (direction < 0 && caret > 0) next = graphemes.previous(text, caret);
+        else if (direction > 0 && caret < text.length()) next = graphemes.next(text, caret);
         setCaret(next, extendSelection);
     }
     public void moveLineBoundary(boolean end, boolean document, boolean extendSelection) {
@@ -182,16 +184,16 @@ public final class TextAreaModel {
     private int wordBoundary(int position, int direction) {
         int next = position;
         if (direction < 0) {
-            while (next > 0 && Character.isWhitespace(text.codePointBefore(next))) next = UiTextBoundary.previous(text, next);
-            while (next > 0 && !Character.isWhitespace(text.codePointBefore(next))) next = UiTextBoundary.previous(text, next);
+            while (next > 0 && Character.isWhitespace(text.codePointBefore(next))) next = graphemes.previous(text, next);
+            while (next > 0 && !Character.isWhitespace(text.codePointBefore(next))) next = graphemes.previous(text, next);
         } else {
-            while (next < text.length() && !Character.isWhitespace(text.codePointAt(next))) next = UiTextBoundary.next(text, next);
-            while (next < text.length() && Character.isWhitespace(text.codePointAt(next))) next = UiTextBoundary.next(text, next);
+            while (next < text.length() && !Character.isWhitespace(text.codePointAt(next))) next = graphemes.next(text, next);
+            while (next < text.length() && Character.isWhitespace(text.codePointAt(next))) next = graphemes.next(text, next);
         }
         return next;
     }
     private int boundary(int position) {
-        return UiTextBoundary.floor(text, position);
+        return graphemes.floor(text, position);
     }
     private static String sanitize(String value) {
         return value == null ? "" : value.replace("\r\n", "\n").replace('\r', '\n');

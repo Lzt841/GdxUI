@@ -37,6 +37,7 @@ public class UiCanvas extends Widget implements UiScrollTarget, UiGestureTarget,
     private float panX = 24f, panY = 24f, zoom = 1f;
     private float minZoom = .15f, maxZoom = 5f;
     private boolean gridVisible = true;
+    private boolean viewportCullingEnabled = true;
     private float gridStep = 32f, gridOpacity = .48f;
     private Color gridColor;
     private boolean canvasGesture;
@@ -332,6 +333,31 @@ public class UiCanvas extends Widget implements UiScrollTarget, UiGestureTarget,
         return false;
     }
     public float getZoom() { return zoom; }
+
+    /** Skips graph primitives whose conservative bounds cannot reach the canvas clip. */
+    public UiCanvas setViewportCullingEnabled(boolean enabled) {
+        if (viewportCullingEnabled != enabled) { viewportCullingEnabled = enabled; ui.requestRendering(); }
+        return this;
+    }
+
+    public boolean isViewportCullingEnabled() { return viewportCullingEnabled; }
+
+    /** World-space bounds, expanded for strokes/ports; does not mutate model or hit-test data. */
+    protected boolean isWorldBoundsVisible(float x, float y, float width, float height, float margin) {
+        if (!viewportCullingEnabled) return true;
+        return x + width + margin >= worldX(0) && x - margin <= worldX(getWidth())
+            && y + height + margin >= worldY(0) && y - margin <= worldY(getHeight());
+    }
+
+    /** A cubic is contained in its four control points' convex hull. */
+    protected boolean isWorldCurveVisible(float sx, float sy, float c1x, float c1y,
+                                          float c2x, float c2y, float ex, float ey, float margin) {
+        float minX = Math.min(Math.min(sx, c1x), Math.min(c2x, ex));
+        float minY = Math.min(Math.min(sy, c1y), Math.min(c2y, ey));
+        float maxX = Math.max(Math.max(sx, c1x), Math.max(c2x, ex));
+        float maxY = Math.max(Math.max(sy, c1y), Math.max(c2y, ey));
+        return isWorldBoundsVisible(minX, minY, maxX - minX, maxY - minY, margin);
+    }
     public float getPanX() { return panX; }
     public float getPanY() { return panY; }
     public UiCanvas setZoom(float value) { zoomAt(getWidth() * .5f, getHeight() * .5f, value); return this; }

@@ -680,7 +680,13 @@ public class UiMindMap extends UiCanvas implements UiKeyboardCapture {
         drawNodes.clear();
         for (MindNode root : roots) collectVisible(root, drawNodes);
         for (MindNode node : drawNodes) if (node.parent != null) drawEdge(g, node.parent, node, alpha);
-        for (MindNode node : drawNodes) drawNode(g, node, alpha);
+        float nodeMargin = Math.max(12, 12 / getZoom());
+        for (MindNode node : drawNodes) {
+            // Folded subtree counts intentionally extend beyond the node card.
+            // Retain those few badges until their complete measured bounds are available.
+            if (node.collapsed && node.children.size > 0
+                || isWorldBoundsVisible(node.x, node.y, node.width, node.height, nodeMargin)) drawNode(g, node, alpha);
+        }
         if (dropPreview != null) drawDropPreview(g, dropPreview, alpha);
         if (selecting && selectionBox.width > 0 && selectionBox.height > 0) {
             g.rect(selectionBox.x, selectionBox.y, selectionBox.width, selectionBox.height, ui.theme().accent, .12f);
@@ -772,6 +778,7 @@ public class UiMindMap extends UiCanvas implements UiKeyboardCapture {
         float cy1 = layout == Layout.LEFT_TO_RIGHT ? sy : sy - Math.max(28, (sy - ey) * .45f);
         float cx2 = layout == Layout.LEFT_TO_RIGHT ? ex - Math.max(28, (ex - sx) * .45f) : ex;
         float cy2 = layout == Layout.LEFT_TO_RIGHT ? ey : ey + Math.max(28, (sy - ey) * .45f);
+        if (!isWorldCurveVisible(sx, sy, cx1, cy1, cx2, cy2, ex, ey, Math.max(12, 12 / getZoom()))) return;
         float px = sx, py = sy;
         for (int i = 1; i <= 12; i++) {
             float t = i / 12f, inv = 1 - t;

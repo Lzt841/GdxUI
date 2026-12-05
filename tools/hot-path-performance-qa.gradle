@@ -1,0 +1,25 @@
+// Shared tools/qa workload also runs unchanged in AndroidUiPerformanceTest.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/hot-path-performance-qa')
+    def compileQa = desktop.tasks.register('compileHotPathPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/HotPathPerformanceQaLauncher.java')
+        source gradle.rootProject.fileTree('tools/qa') { include '**/*.java' }
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('hotPathPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('HotPathPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/hot-path-performance').absolutePath
+        maxHeapSize = '256m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+        group = 'verification'
+        description = 'Shared desktop/Android text, chart and 2000-row table cache counter gates.'
+    }
+}

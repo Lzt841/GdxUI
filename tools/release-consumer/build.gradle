@@ -5,7 +5,7 @@ plugins {
   id 'com.android.library' version '8.9.3' apply false
 }
 
-ext.releaseVersion = providers.gradleProperty('releaseVersion').getOrElse('v1.0.0')
+ext.releaseVersion = providers.gradleProperty('releaseVersion').getOrElse('v1.1.0')
 ext.releaseGroup = providers.gradleProperty('releaseGroup').getOrElse('com.github.Lzt841.GdxUI')
 
 subprojects {

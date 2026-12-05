@@ -7,8 +7,8 @@
 Add the optional module alongside `:ui` and configure the backend window without decorations before creating `Lwjgl3Application`:
 
 ```gradle
-    implementation 'com.github.Lzt841.GdxUI:ui:v1.0.0'
-    implementation 'com.github.Lzt841.GdxUI:ui-lwjgl3:v1.0.0'
+    implementation 'com.github.Lzt841.GdxUI:ui:v1.1.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-lwjgl3:v1.1.0'
 ```
 
 ```java

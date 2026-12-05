@@ -1,0 +1,24 @@
+// .\gradlew.bat -I tools/widget-hot-path-performance-qa.gradle :lwjgl3:widgetHotPathPerformanceQa -PdesktopOnly=true --max-workers=1
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/widget-hot-path-performance-qa')
+    def compileQa = desktop.tasks.register('compileWidgetHotPathPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/WidgetHotPathPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('widgetHotPathPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('WidgetHotPathPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        args gradle.rootProject.file('build/visual-qa/widget-hot-path-performance').absolutePath
+        maxHeapSize = '256m'
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Real GL timeline viewport equivalence, submitted vertices and idle render scheduling.'
+    }
+}

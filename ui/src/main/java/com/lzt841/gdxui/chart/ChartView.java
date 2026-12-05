@@ -61,6 +61,7 @@ public class ChartView extends Widget {
     private final TextMeasure legendMeasure;
     private final TextMeasure titleMeasure;
     private final TextMeasure tooltipHeadingMeasure;
+    private final ChartAxisLabels axisLabels;
     private String[] titleLines = new String[0];
     private String laidOutTitle = "";
     private float titleLayoutWidth = -1;
@@ -93,6 +94,7 @@ public class ChartView extends Widget {
         legendMeasure = text -> ui.fonts().width(text, 10);
         titleMeasure = text -> ui.fonts().mediumWidth(text, 14);
         tooltipHeadingMeasure = text -> ui.fonts().mediumWidth(text, 10);
+        axisLabels = new ChartAxisLabels(labelMeasure, ChartView::compact, this::category);
         setTouchable(Touchable.enabled);
         setSize(getPrefWidth(), getPrefHeight());
         addListener(new InputListener() {
@@ -206,6 +208,8 @@ public class ChartView extends Widget {
     public void replayAnimation() { animation.replay(); ui.requestRendering(); }
     public boolean isAnimating() { return animation.isActive() || rangeAnimating; }
     public int getHoveredIndex() { return hoverIndex; }
+    /** Tick formatting and fitting work; unchanged frames reuse the retained labels. */
+    public long getAxisLabelLayoutCount() { return axisLabels.layoutCount(); }
 
     @Override public void act(float delta) {
         super.act(delta);
@@ -266,6 +270,9 @@ public class ChartView extends Widget {
     @Override public void invalidate() {
         super.invalidate();
         legendSignature = Long.MIN_VALUE;
+        // Also honors explicit invalidate() after subclass-provided category
+        // labels change, without reading every label again on stable frames.
+        categoryRevision++;
     }
     public float getPrefWidth() { return 400; }
     public float getPrefHeight() { return 260; }
@@ -338,16 +345,16 @@ public class ChartView extends Widget {
 
     private void drawCartesian(Batch batch, float alpha, float x, float y, float width, float height) {
         ChartMath.Range range = valueRange();
+        long textContext = ui.fonts().generation() * 31 + ui.localization().getLocale().hashCode();
         if (gridVisible) {
-            int intervals = (int)Math.max(1, Math.min(20, Math.round(((double)range.max - range.min) / range.step)));
+            axisLabels.numbers(range, Math.max(0, x - 14), textContext);
+            int intervals = axisLabels.numberCount() - 1;
             for (int i = 0; i <= intervals; i++) {
                 float ratio = i / (float)intervals;
                 float gy = y + ratio * height;
-                float value = ChartAnimation.interpolate(range.min, range.max, ratio);
                 ui.renderer().line(batch, getX() + x, getY() + gy, getX() + x + width, getY() + gy,
                     1, ui.theme().border, alpha * .68f);
-                String label = fitText(compact(value), Math.max(0, x - 14), labelMeasure);
-                ui.fonts().draw(batch, label, getX() + x - ui.fonts().width(label, 9) - 7,
+                ui.fonts().draw(batch, axisLabels.numberLabel(i), getX() + x - axisLabels.numberWidth(i) - 7,
                     getY() + gy + 3, 9, ui.theme().subtle, alpha);
             }
         }
@@ -355,15 +362,10 @@ public class ChartView extends Widget {
         int count = maxPointCount();
         if (count <= 0) return;
         if (type != ChartType.SCATTER) {
-            int[] ticks = axisTickIndices(count, width, 64);
-            for (int i = 0; i < ticks.length; i++) {
-                int index = ticks[i];
-                LabelSlot slot = categoryLabelSlot(ticks, i, count, width, 8);
-                String label = fitText(category(index), slot.width, labelMeasure);
-                float px = x + indexX(index, count, width);
-                float labelWidth = ui.fonts().width(label, 9);
-                float textX = getX() + x + boundedStart(px - x - labelWidth * .5f, labelWidth, slot.start, slot.width);
-                ui.fonts().draw(batch, label, textX, getY() + y - 4, 9, ui.theme().muted, alpha);
+            axisLabels.categories(count, width, categoryRevision, textContext);
+            for (int i = 0; i < axisLabels.categoryCount(); i++) {
+                ui.fonts().draw(batch, axisLabels.categoryLabel(i), getX() + x + axisLabels.categoryStart(i),
+                    getY() + y - 4, 9, ui.theme().muted, alpha);
             }
         }
         if (type == ChartType.BAR || type == ChartType.STACKED_BAR) drawBars(batch, alpha, x, y, width, height, range, count);
@@ -838,7 +840,7 @@ public class ChartView extends Widget {
             ui.renderer().roundRect(batch, x + entry.x, rowY - 8, 8, 8, 4, color(entry.index, item), a);
             ui.fonts().draw(batch, entry.label, x + entry.x + 13, rowY + 2, 10,
                 item.isVisible() ? ui.theme().muted : ui.theme().subtle, alpha);
-            if (entry.interactive) legendHits.add(new LegendHit(item, entry.x - 3, rowY - y - 11, entry.width, 17));
+            if (entry.interactive) legendHits.add(entry.hit);
         }
     }
 
@@ -1247,9 +1249,11 @@ public class ChartView extends Widget {
         final String label;
         final float x, width;
         final boolean interactive;
+        final LegendHit hit;
         LegendEntry(ChartSeries item, int index, String label, float x, float width, int row, boolean interactive) {
             this.item = item; this.index = index; this.label = label; this.x = x;
             this.width = width; this.row = row; this.interactive = interactive;
+            hit = interactive ? new LegendHit(item, x - 3, 7 + row * 18, width, 17) : null;
         }
     }
 

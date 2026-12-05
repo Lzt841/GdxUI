@@ -1,0 +1,13 @@
+// Optional verification-process limits for small development/CI machines.
+// Does not change the library's application JVM or Gradle project defaults.
+allprojects {
+    tasks.withType(Test).configureEach {
+        maxHeapSize = '192m'
+        maxParallelForks = 1
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+    }
+    tasks.withType(JavaExec).configureEach {
+        maxHeapSize = '384m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+    }
+}

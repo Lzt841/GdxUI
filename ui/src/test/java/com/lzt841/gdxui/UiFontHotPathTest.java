@@ -7,7 +7,6 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout.GlyphRun;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.ObjectMap;
-import com.badlogic.gdx.utils.ObjectSet;
 import com.lzt841.gdxui.widget.UiLabel;
 import com.lzt841.gdxui.widget.UiTextArea;
 import com.lzt841.gdxui.text.UiTextBoundary;
@@ -55,16 +54,21 @@ class UiFontHotPathTest {
         CountingProvider provider = new CountingProvider(); UiFonts fonts = new UiFonts(provider);
         try {
             for (int i = 0; i < 1200; i++) fonts.width("Item " + i + " " + repeat('a', 180), 13);
+            for (int i = 0; i < 600; i++) fonts.width("Mixed " + i + " 😀 " + repeat('a', 100), 13);
             Object cache = ((ObjectMap<Object, Object>)field(fonts, "textCaches")).get(fonts.regular());
-            ObjectMap<?, ?> dynamic = (ObjectMap<?, ?>)field(cache, "dynamic"), emoji = (ObjectMap<?, ?>)field(cache, "emoji");
-            ObjectSet<?> requested = (ObjectSet<?>)field(cache, "requested");
-            assertTrue(dynamic.size <= 256); assertTrue(emoji.size <= 256); assertTrue(requested.size <= 256);
-            assertTrue((Integer)field(cache, "dynamicCharacters") <= 32768);
-            assertTrue((Integer)field(cache, "emojiCharacters") <= 32768);
-            assertTrue((Integer)field(cache, "requestedCharacters") <= 32768);
-            int entries = dynamic.size, emojiEntries = emoji.size, requests = requested.size;
+            String[] names = {"dynamic", "emoji", "requested", "mixed"};
+            int[] counts = new int[names.length];
+            for (int index = 0; index < names.length; index++) {
+                Object lru = field(cache, names[index]);
+                ObjectMap<?, ?> entries = (ObjectMap<?, ?>)field(lru, "entries");
+                counts[index] = entries.size;
+                assertTrue(entries.size > 0 && entries.size <= 512, names[index] + " must obey the 512-entry LRU budget");
+                assertTrue((Integer)field(lru, "characters") <= 32768, names[index] + " must obey the character budget");
+            }
             fonts.width(repeat('a', 2048), 13);
-            assertEquals(entries, dynamic.size); assertEquals(emojiEntries, emoji.size); assertEquals(requests, requested.size);
+            for (int index = 0; index < names.length; index++)
+                assertEquals(counts[index], ((ObjectMap<?, ?>)field(field(cache, names[index]), "entries")).size,
+                    "document-sized text must not enter " + names[index]);
             fonts.dispose(); assertEquals(0, ((ObjectMap<?, ?>)field(fonts, "textCaches")).size);
         } finally { fonts.dispose(); }
     }

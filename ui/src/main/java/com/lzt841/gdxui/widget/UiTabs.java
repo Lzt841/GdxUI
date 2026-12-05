@@ -23,6 +23,9 @@ public class UiTabs extends UiControl implements UiScrollTarget {
     private float downX, downY, downScroll, scroll, targetScroll;
     private float indicatorX, indicatorWidth;
     private boolean dragged, indicatorReady;
+    private float[] itemWidths, itemOffsets;
+    private float preferredWidth;
+    private long measuredGeneration = Long.MIN_VALUE;
     private Consumer<String> change;
     public UiTabs(UiContext ui, String... items) {
         super(ui);
@@ -77,13 +80,25 @@ public class UiTabs extends UiControl implements UiScrollTarget {
             }
         });
     }
-    private float itemWidth(int i) { return ui.fonts().mediumWidth(items[i], UiTokens.FONT_LABEL) + 26; }
+    private void measureItems() {
+        long generation = ui.fonts().generation();
+        if (itemWidths != null && measuredGeneration == generation) return;
+        if (itemWidths == null) { itemWidths = new float[items.length]; itemOffsets = new float[items.length]; }
+        float width = 8;
+        for (int i = 0; i < items.length; i++) {
+            itemOffsets[i] = width - 4;
+            itemWidths[i] = ui.fonts().mediumWidth(items[i], UiTokens.FONT_LABEL) + 26;
+            width += itemWidths[i];
+        }
+        preferredWidth = width;
+        measuredGeneration = generation;
+    }
+    private float itemWidth(int i) { measureItems(); return itemWidths[i]; }
     private float extraWidth() { return Math.max(0, (getWidth() - getPrefWidth()) / items.length); }
     private float maxScroll() { return Math.max(0, getPrefWidth() - getWidth()); }
     private float itemLeft(int index) {
-        float left = 4, extra = extraWidth();
-        for (int i = 0; i < index; i++) left += itemWidth(i) + extra;
-        return left;
+        measureItems();
+        return itemOffsets[index] + index * extraWidth();
     }
     private int indexAt(float x) {
         if (x < 0 || x >= getWidth()) return -1;
@@ -124,7 +139,7 @@ public class UiTabs extends UiControl implements UiScrollTarget {
     @Override protected void interactionCancelled() { activePointer = -1; pressedIndex = -1; dragged = false; }
     @Override protected void sizeChanged() { super.sizeChanged(); if (items != null) reveal(); }
     @Override public float getMinWidth() { return 44; }
-    @Override public float getPrefWidth() { float width = 8; for (int i = 0; i < items.length; i++) width += itemWidth(i); return width; }
+    @Override public float getPrefWidth() { measureItems(); return preferredWidth; }
     @Override public float getPrefHeight() { return 44; }
     @Override public void act(float delta) {
         super.act(delta);
@@ -154,7 +169,7 @@ public class UiTabs extends UiControl implements UiScrollTarget {
         ui.renderer().roundRect(batch, getX() + selectedLeft - scroll, getY() + 4, selectedWidth, getHeight() - 8, 5, ui.theme().surface, alpha);
         for (int i = 0; i < items.length; i++) {
             float width = itemWidth(i) + extra;
-            if (left + width >= getX() && left <= getX() + getWidth()) ui.fonts().drawMedium(batch, items[i], left + (width - ui.fonts().mediumWidth(items[i], UiTokens.FONT_LABEL)) / 2,
+            if (left + width >= getX() && left <= getX() + getWidth()) ui.fonts().drawMedium(batch, items[i], left + (width - (itemWidths[i] - 26)) / 2,
                 ui.fonts().centeredMediumBaseline(getY(), getHeight(), UiTokens.FONT_LABEL), UiTokens.FONT_LABEL,
                 i == selected ? ui.theme().text : ui.theme().muted, alpha);
             left += width;

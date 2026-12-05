@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.BitmapFontCache;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Array;
@@ -13,7 +14,7 @@ import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.IntSet;
 import com.badlogic.gdx.utils.IntIntMap;
-import com.badlogic.gdx.utils.ObjectSet;
+import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.Queue;
 
 import java.io.BufferedReader;
@@ -40,7 +41,7 @@ public final class UiFonts implements Disposable {
     private final Array<BitmapFont> monoFonts = new Array<BitmapFont>();
     private final Array<Texture> ownedTextures = new Array<Texture>();
     private final Array<TextureRegion> cjkRegions = new Array<TextureRegion>();
-    private final ObjectMap<Integer, Integer> pageForCodePoint = new ObjectMap<Integer, Integer>();
+    private final IntIntMap pageForCodePoint = new IntIntMap();
     private final IntSet loadedPages = new IntSet();
     private final IntSet requestedPages = new IntSet();
     private final Queue<Integer> pendingPages = new Queue<Integer>();
@@ -48,7 +49,7 @@ public final class UiFonts implements Disposable {
     private final ObjectMap<BitmapFont, IntSet> requestedGlyphs = new ObjectMap<BitmapFont, IntSet>();
     private final Queue<GlyphRequest> pendingGlyphs = new Queue<GlyphRequest>();
     private final Array<BitmapFont> touchedFonts = new Array<BitmapFont>();
-    private final Array<Integer> generatedCjkCodePoints = new Array<Integer>();
+    private final IntArray generatedCjkCodePoints = new IntArray();
     private final ObjectMap<UiFontProvider.Face, IntIntMap> faceCoverage = new ObjectMap<UiFontProvider.Face, IntIntMap>();
     private final ObjectMap<BitmapFont, FontTextCache> textCaches = new ObjectMap<BitmapFont, FontTextCache>();
     private final UiEmojiRenderer emojiRenderer = new UiEmojiRenderer();
@@ -61,6 +62,9 @@ public final class UiFonts implements Disposable {
     private boolean draining, disposed;
     private int fallbackXAdvance;
     private long generation;
+    private long textGeometryBuildCount;
+    private long mixedTextBuildCount;
+    private long dynamicTextBuildCount;
 
     /**
      * Installs a provider for subsequently constructed default font collections. Call before
@@ -135,7 +139,7 @@ public final class UiFonts implements Disposable {
         Array<TextureRegion> regions = new Array<TextureRegion>();
         regions.add(new TextureRegion(texture));
         BitmapFont font = new BitmapFont(data, regions, false);
-        registerFont(font);
+        prepare(font);
         return font;
     }
 
@@ -175,11 +179,6 @@ public final class UiFonts implements Disposable {
     private void ownTexture(Texture texture) {
         texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         ownedTextures.add(texture);
-    }
-
-    private void registerFont(BitmapFont font) {
-        prepare(font);
-        allFonts.add(font);
     }
 
     private static void prepare(BitmapFont font) {
@@ -247,6 +246,29 @@ public final class UiFonts implements Disposable {
     /** Changes after newly requested glyphs or fallback atlas pages become available. */
     public synchronized long generation() { return generation; }
 
+    /** Number of glyph-quad builds, including transient, oversized text drawing. */
+    public long getTextGeometryBuildCount() { return textGeometryBuildCount; }
+
+    /** Number of mixed emoji/text segment builds, including oversized transient text. */
+    public long getMixedTextBuildCount() { return mixedTextBuildCount; }
+
+    /** Number of fallback-font text run builds, including oversized transient text. */
+    public long getDynamicTextBuildCount() { return dynamicTextBuildCount; }
+
+    /** UTF-16 characters retained as draw geometry; bounded to 32768 per BitmapFont. */
+    public int getCachedTextCharacterCount() {
+        int characters = 0;
+        for (FontTextCache cache : textCaches.values()) characters += cache.renderedCharacters;
+        return characters;
+    }
+
+    /** Number of retained text/size geometries; bounded to 512 per BitmapFont. */
+    public int getCachedTextEntryCount() {
+        int entries = 0;
+        for (FontTextCache cache : textCaches.values()) entries += cache.renderedCount;
+        return entries;
+    }
+
     /**
      * Independent metrics/cache for editor scaling. Shares dynamically loaded CJK
      * regions and receives new pages as the owning UiFonts loads them.
@@ -308,11 +330,11 @@ public final class UiFonts implements Disposable {
             return;
         }
         if (loadedPages.size > 0 && regular.getData().hasGlyph((char) codePoint)) return;
-        Integer page = pageForCodePoint.get(codePoint);
-        if (page == null || requestedPages.contains(page.intValue())) return;
+        int page = pageForCodePoint.get(codePoint, -1);
+        if (page < 0 || requestedPages.contains(page)) return;
         String pagePath = "gdxui/fonts/noto-sc-" + page + ".fnt";
         if (!fontFile(pagePath).exists()) return;
-        requestedPages.add(page.intValue());
+        requestedPages.add(page);
         pendingPages.addLast(page);
         requestRendering();
     }
@@ -332,8 +354,10 @@ public final class UiFonts implements Disposable {
         draining = true;
         try {
             if (provider != null) {
-                while (loaded < maxGlyphsPerUpdate && pendingGlyphs.size > 0) {
+                int attempted = 0;
+                while (attempted < maxGlyphsPerUpdate && pendingGlyphs.size > 0) {
                     GlyphRequest request = pendingGlyphs.removeFirst();
+                    attempted++;
                     IntSet queued = requestedGlyphs.get(request.font);
                     if (queued != null) queued.remove(request.codePoint);
                     if (provider.generateGlyph(request.font, request.codePoint)) {
@@ -343,7 +367,8 @@ public final class UiFonts implements Disposable {
                     }
                 }
                 for (BitmapFont touched : touchedFonts) provider.flush(touched);
-                for (Integer codePoint : generatedCjkCodePoints) mirrorCjkGlyphToMonoFonts(codePoint.intValue());
+                for (int i = 0; i < generatedCjkCodePoints.size; i++)
+                    mirrorCjkGlyphToMonoFonts(generatedCjkCodePoints.get(i));
             } else {
                 while (loaded < maxPagesPerUpdate && pendingPages.size > 0) {
                     loadPage(pendingPages.removeFirst().intValue());
@@ -409,7 +434,8 @@ public final class UiFonts implements Disposable {
         allFonts.removeValue(font, true);
         monoFonts.removeValue(font, true);
         requestedGlyphs.remove(font);
-        textCaches.remove(font);
+        FontTextCache cache = textCaches.remove(font);
+        if (cache != null) cache.clearRendered();
         if (provider != null) {
             faceForFont.remove(font);
             provider.dispose(font);
@@ -439,62 +465,27 @@ public final class UiFonts implements Disposable {
             drawDynamic(font, batch, value, x, top, size, color, alpha);
             return;
         }
-        float oldX = font.getData().scaleX, oldY = font.getData().scaleY;
-        Color current = font.getColor();
-        float r = current.r, g = current.g, b = current.b, a = current.a;
-        try {
-            font.getData().setScale(size / referenceSize);
-            font.setColor(color.r, color.g, color.b, color.a * alpha);
-            font.draw(batch, value, x, top);
-        } finally {
-            font.getData().setScale(oldX, oldY);
-            font.setColor(r, g, b, a);
-        }
+        drawCached(font, batch, value, x, top, size, color, alpha);
     }
 
     /** Draws ordinary font runs and colour emoji clusters through one baseline. */
     private void drawMixed(BitmapFont font, Batch batch, String value, float x, float baseline,
                            float size, Color color, float alpha) {
-        int offset = 0;
-        int runStart = 0;
+        MixedText text = mixedText(font, value);
         float penX = x;
         float penY = baseline;
         float lineHeight = font.getLineHeight() / Math.max(.0001f, font.getData().scaleY)
             * size / referenceSize;
-        while (offset < value.length()) {
-            int next;
-            if (UiEmojiRenderer.isEmojiAt(value, offset)) {
-                next = UiEmojiRenderer.nextClusterEnd(value, offset);
-                if (runStart < offset) {
-                    String run = value.substring(runStart, offset);
-                    drawPlainSegment(font, batch, run, penX, penY, size, color, alpha);
-                    penX += advancePlain(font, run, size / scaleMultiplier);
-                }
-                penX += emojiRenderer.draw(batch, value.substring(offset, next), penX, penY,
-                    size, alpha);
-                offset = next;
-                runStart = offset;
-                continue;
-            }
-            int cp = value.codePointAt(offset);
-            next = offset + Character.charCount(cp);
-            if (cp == '\n') {
-                if (runStart < offset) {
-                    String run = value.substring(runStart, offset);
-                    drawPlainSegment(font, batch, run, penX, penY, size, color, alpha);
-                    penX += advancePlain(font, run, size / scaleMultiplier);
-                }
+        for (int i = 0; i < text.runs.size; i++) {
+            MixedRun run = text.runs.get(i);
+            if (run.newline) {
                 penX = x;
                 penY -= lineHeight;
-                offset = next;
-                runStart = offset;
-                continue;
+            } else {
+                if (run.emoji) emojiRenderer.draw(batch, run.text, penX, penY, size, alpha);
+                else drawPlainSegment(font, batch, run.text, penX, penY, size, color, alpha);
+                penX += run.advance * size / referenceSize;
             }
-            offset = next;
-        }
-        if (runStart < value.length()) {
-            String run = value.substring(runStart);
-            drawPlainSegment(font, batch, run, penX, penY, size, color, alpha);
         }
     }
 
@@ -505,22 +496,77 @@ public final class UiFonts implements Disposable {
             drawDynamic(font, batch, value, x, baseline, size, color, alpha);
             return;
         }
-        float oldX = font.getData().scaleX, oldY = font.getData().scaleY;
-        Color current = font.getColor();
-        float r = current.r, g = current.g, b = current.b, a = current.a;
-        try {
-            font.getData().setScale(size / referenceSize);
-            font.setColor(color.r, color.g, color.b, color.a * alpha);
-            font.draw(batch, value, x, baseline);
-        } finally {
-            font.getData().setScale(oldX, oldY);
-            font.setColor(r, g, b, a);
+        drawCached(font, batch, value, x, baseline, size, color, alpha);
+    }
+
+    /** Retains exactly BitmapFont's original quads, without changing rasterization or sampling. */
+    private void drawCached(BitmapFont font, Batch batch, String value, float x, float baseline,
+                            float size, Color color, float alpha) {
+        if (value.length() > FontTextCache.MAX_RENDER_TEXT_LENGTH) {
+            float oldX = font.getScaleX(), oldY = font.getScaleY();
+            Color current = font.getColor();
+            float r = current.r, g = current.g, b = current.b, a = current.a;
+            try {
+                font.getData().setScale(size / referenceSize);
+                font.setColor(color.r, color.g, color.b, color.a * alpha);
+                font.draw(batch, value, x, baseline);
+                textGeometryBuildCount++;
+            } finally {
+                font.getData().setScale(oldX, oldY);
+                font.setColor(r, g, b, a);
+            }
+            return;
         }
+        FontTextCache owner = textCache(font);
+        owner.ensureGeneration(generation);
+        Array<CachedDraw> sizes = owner.rendered.get(value);
+        CachedDraw drawing = null;
+        if (sizes != null) for (CachedDraw candidate : sizes) {
+            if (candidate.size == size) { drawing = candidate; break; }
+        }
+        if (drawing == null) {
+            if (sizes != null && sizes.size >= FontTextCache.MAX_RENDER_SIZES) {
+                CachedDraw oldest = sizes.first();
+                for (int i = 1; i < sizes.size; i++)
+                    if (sizes.get(i).lastUse < oldest.lastUse) oldest = sizes.get(i);
+                owner.removeRendered(oldest);
+            }
+            while (owner.renderedCount >= FontTextCache.MAX_RENDER_ENTRIES
+                || owner.renderedCharacters + value.length() > FontTextCache.MAX_RENDER_CHARACTERS)
+                owner.removeRendered(owner.oldestRendered);
+            sizes = owner.rendered.get(value);
+            if (sizes == null) {
+                sizes = new Array<CachedDraw>(false, 2);
+                owner.rendered.put(value, sizes);
+            }
+            drawing = new CachedDraw(new BitmapFontCache(font, font.usesIntegerPositions()), value, size);
+            float oldX = font.getScaleX(), oldY = font.getScaleY();
+            try {
+                font.getData().setScale(size / referenceSize);
+                drawing.cache.setColor(color.r, color.g, color.b, color.a * alpha);
+                drawing.cache.setText(value, 0, 0);
+                drawing.capturePositions();
+                drawing.packedColor = Color.toFloatBits(color.r, color.g, color.b, color.a * alpha);
+                sizes.add(drawing);
+                owner.renderedCount++;
+                owner.renderedCharacters += value.length();
+                textGeometryBuildCount++;
+            } finally { font.getData().setScale(oldX, oldY); }
+        } else {
+            float packedColor = Color.toFloatBits(color.r, color.g, color.b, color.a * alpha);
+            if (drawing.packedColor != packedColor) {
+                drawing.cache.setColors(packedColor);
+                drawing.packedColor = packedColor;
+            }
+        }
+        owner.touchRendered(drawing);
+        drawing.setPosition(x, baseline);
+        drawing.cache.draw(batch);
     }
 
     private void requestText(BitmapFont font, String value) {
         FontTextCache cache = textCache(font);
-        if (cache.requested.contains(value)) return;
+        if (cache.requested.get(value) != null) return;
         for (int offset = 0; offset < value.length();) {
             int codePoint = Character.codePointAt(value, offset);
             if (codePoint <= Character.MAX_VALUE) {
@@ -536,7 +582,7 @@ public final class UiFonts implements Disposable {
             }
             offset += Character.charCount(codePoint);
         }
-        cache.rememberRequest(value);
+        cache.requested.put(value, Boolean.TRUE);
     }
 
     /** Source-face coverage is immutable; do not cross JNI for every displayed character. */
@@ -560,10 +606,11 @@ public final class UiFonts implements Disposable {
         if (value == null || value.isEmpty()) return false;
         FontTextCache cache = textCache(font);
         if (value.length() > FontTextCache.MAX_TEXT_LENGTH) return emojiRenderer.hasEmoji(value);
-        if (cache.emoji.containsKey(value)) return cache.emoji.get(value, Boolean.FALSE);
+        Boolean cached = cache.emoji.get(value);
+        if (cached != null) return cached;
         boolean result = emojiRenderer.hasEmoji(value);
-        if (cache.emoji.size >= FontTextCache.MAX_ENTRIES || cache.emojiCharacters + value.length() > FontTextCache.MAX_CHARACTERS) { cache.emoji.clear(); cache.emojiCharacters = 0; }
-        cache.emoji.put(value, result); cache.emojiCharacters += value.length(); return result;
+        cache.emoji.put(value, result);
+        return result;
     }
 
     /** Requests missing glyphs from text held by a raw BitmapFont consumer such as an editor. */
@@ -623,24 +670,9 @@ public final class UiFonts implements Disposable {
         for (DynamicRun run : text.runs) {
             if (run.newline) { penX = x; penY -= lineHeight; }
             else {
-                if (!run.text.isEmpty()) drawRun(run.font, batch, run.text, penX, penY, size, color, alpha);
+                if (!run.text.isEmpty()) drawCached(run.font, batch, run.text, penX, penY, size, color, alpha);
                 penX += run.advance * size / referenceSize;
             }
-        }
-    }
-    private float drawRun(BitmapFont font, Batch batch, String value, float x, float baseline,
-                          float size, Color color, float alpha) {
-        float oldX = font.getData().scaleX, oldY = font.getData().scaleY;
-        Color current = font.getColor();
-        float r = current.r, g = current.g, b = current.b, a = current.a;
-        try {
-            font.getData().setScale(size / referenceSize);
-            font.setColor(color.r, color.g, color.b, color.a * alpha);
-            font.draw(batch, value, x, baseline);
-            return cachedAdvance(font, value, size / referenceSize);
-        } finally {
-            font.getData().setScale(oldX, oldY);
-            font.setColor(r, g, b, a);
         }
     }
 
@@ -736,29 +768,45 @@ public final class UiFonts implements Disposable {
 
     private float mixedAdvance(BitmapFont base, String value, float size) {
         if (value == null || value.length() == 0 || size <= 0) return 0;
-        float scaledSize = size * scaleMultiplier;
-        float current = 0, widest = 0;
+        return mixedText(base, value).advance * size * scaleMultiplier / referenceSize;
+    }
+
+    /** Segments and measures at reference size once; stable mixed captions allocate no substrings. */
+    private MixedText mixedText(BitmapFont base, String value) {
+        FontTextCache cache = textCache(base);
+        cache.ensureGeneration(generation);
+        MixedText cached = cache.mixed.get(value);
+        if (cached != null) return cached;
+        mixedTextBuildCount++;
+        MixedText text = new MixedText();
         int offset = 0, runStart = 0;
         while (offset < value.length()) {
             if (UiEmojiRenderer.isEmojiAt(value, offset)) {
-                if (runStart < offset) current += advancePlain(base, value.substring(runStart, offset), size);
+                if (runStart < offset) addMixedPlain(text, base, value.substring(runStart, offset));
                 int next = UiEmojiRenderer.nextClusterEnd(value, offset);
-                current += emojiRenderer.advance(value.substring(offset, next), scaledSize);
+                String cluster = value.substring(offset, next);
+                text.add(new MixedRun(cluster, true, false, emojiRenderer.advance(cluster, referenceSize)));
                 offset = next; runStart = offset;
                 continue;
             }
             int cp = value.codePointAt(offset);
             int next = offset + Character.charCount(cp);
             if (cp == '\n') {
-                if (runStart < offset) current += advancePlain(base, value.substring(runStart, offset), size);
-                widest = Math.max(widest, current); current = 0;
+                if (runStart < offset) addMixedPlain(text, base, value.substring(runStart, offset));
+                text.add(new MixedRun("", false, true, 0));
                 offset = next; runStart = offset;
                 continue;
             }
             offset = next;
         }
-        if (runStart < value.length()) current += advancePlain(base, value.substring(runStart), size);
-        return Math.max(widest, current);
+        if (runStart < value.length()) addMixedPlain(text, base, value.substring(runStart));
+        text.advance = Math.max(text.advance, text.lineAdvance);
+        cache.mixed.put(value, text);
+        return text;
+    }
+
+    private void addMixedPlain(MixedText text, BitmapFont base, String value) {
+        text.add(new MixedRun(value, false, false, advancePlain(base, value, referenceSize / scaleMultiplier)));
     }
 
     private float advancePlain(BitmapFont base, String value, float size) {
@@ -766,32 +814,7 @@ public final class UiFonts implements Disposable {
         size *= scaleMultiplier;
         requestText(base, value);
         if (provider == null) return cachedAdvance(base, value, size / referenceSize);
-        UiFontProvider.Face face = faceForFont.get(base, UiFontProvider.Face.REGULAR);
-        float current = 0, widest = 0;
-        BitmapFont previousFont = null;
-        BitmapFont.Glyph previous = null;
-        for (int offset = 0; offset < value.length();) {
-            int codePoint = Character.codePointAt(value, offset);
-            offset += Character.charCount(codePoint);
-            if (codePoint == '\r') continue;
-            if (codePoint == '\n') {
-                widest = Math.max(widest, current); current = 0;
-                previousFont = null; previous = null;
-                continue;
-            }
-            BitmapFont selected = codePoint <= Character.MAX_VALUE && !supports(face, codePoint)
-                && supportsCjk(codePoint) ? cjk : base;
-            BitmapFont.Glyph glyph = cachedGlyph(selected, codePoint);
-            if (glyph == null) {
-                current += selected == cjk ? size : fallbackXAdvance * size / referenceSize;
-                previous = null; previousFont = null;
-                continue;
-            }
-            if (previous != null && previousFont == selected) current += previous.getKerning((char) codePoint) * size / referenceSize;
-            current += glyph.xadvance * size / referenceSize;
-            previous = glyph; previousFont = selected;
-        }
-        return Math.max(widest, current);
+        return dynamicText(base, value).advance * size / referenceSize;
     }
 
     private float cachedAdvance(BitmapFont font, String value, float factor) {
@@ -848,9 +871,10 @@ public final class UiFonts implements Disposable {
 
     private DynamicText dynamicText(BitmapFont base, String value) {
         FontTextCache cache = textCache(base);
-        if (cache.generation != generation) { cache.dynamic.clear(); cache.dynamicCharacters = 0; cache.generation = generation; }
+        cache.ensureGeneration(generation);
         DynamicText cached = cache.dynamic.get(value);
         if (cached != null) return cached;
+        dynamicTextBuildCount++;
         DynamicText text = new DynamicText(); BitmapFont runFont = null; int runStart = 0;
         UiFontProvider.Face face = faceForFont.get(base, UiFontProvider.Face.REGULAR);
         for (int offset = 0; offset < value.length();) {
@@ -872,10 +896,7 @@ public final class UiFonts implements Disposable {
         }
         if (runFont != null) text.add(new DynamicRun(runFont, value.substring(runStart)));
         text.finish();
-        if (value.length() <= FontTextCache.MAX_TEXT_LENGTH) {
-            if (cache.dynamic.size >= FontTextCache.MAX_ENTRIES || cache.dynamicCharacters + value.length() > FontTextCache.MAX_CHARACTERS) { cache.dynamic.clear(); cache.dynamicCharacters = 0; }
-            cache.dynamic.put(value, text); cache.dynamicCharacters += value.length();
-        }
+        cache.dynamic.put(value, text);
         return text;
     }
     private float measureCached(BitmapFont font, String value, float factor) {
@@ -941,16 +962,160 @@ public final class UiFonts implements Disposable {
 
     /** Bounds both key and run retention; document-sized strings stay transient. */
     private static final class FontTextCache {
-        static final int MAX_ENTRIES = 256, MAX_CHARACTERS = 32768, MAX_TEXT_LENGTH = 1024;
-        final ObjectSet<String> requested = new ObjectSet<String>();
-        final ObjectMap<String, Boolean> emoji = new ObjectMap<String, Boolean>();
-        final ObjectMap<String, DynamicText> dynamic = new ObjectMap<String, DynamicText>();
-        int requestedCharacters, emojiCharacters, dynamicCharacters;
+        static final int MAX_ENTRIES = 512, MAX_CHARACTERS = 32768, MAX_TEXT_LENGTH = 1024;
+        static final int MAX_RENDER_ENTRIES = 512, MAX_RENDER_CHARACTERS = 32768,
+            MAX_RENDER_TEXT_LENGTH = 512, MAX_RENDER_SIZES = 4;
+        final TextLruCache<Boolean> requested = new TextLruCache<Boolean>();
+        final TextLruCache<Boolean> emoji = new TextLruCache<Boolean>();
+        final TextLruCache<DynamicText> dynamic = new TextLruCache<DynamicText>();
+        final TextLruCache<MixedText> mixed = new TextLruCache<MixedText>();
+        final ObjectMap<String, Array<CachedDraw>> rendered = new ObjectMap<String, Array<CachedDraw>>();
+        int renderedCharacters, renderedCount;
+        CachedDraw oldestRendered, newestRendered;
+        long renderClock;
         long generation = Long.MIN_VALUE;
-        void rememberRequest(String value) {
-            if (value.length() > MAX_TEXT_LENGTH) return;
-            if (requested.size >= MAX_ENTRIES || requestedCharacters + value.length() > MAX_CHARACTERS) { requested.clear(); requestedCharacters = 0; }
-            requested.add(value); requestedCharacters += value.length();
+        void ensureGeneration(long current) {
+            if (generation == current) return;
+            dynamic.clear(); mixed.clear();
+            clearRendered();
+            generation = current;
+        }
+        void clearRendered() {
+            while (oldestRendered != null) removeRendered(oldestRendered);
+        }
+        void touchRendered(CachedDraw drawing) {
+            drawing.lastUse = ++renderClock;
+            if (newestRendered == drawing) return;
+            if (drawing.previous != null) drawing.previous.next = drawing.next;
+            if (drawing.next != null) drawing.next.previous = drawing.previous;
+            if (oldestRendered == drawing) oldestRendered = drawing.next;
+            drawing.previous = newestRendered; drawing.next = null;
+            if (newestRendered != null) newestRendered.next = drawing;
+            newestRendered = drawing;
+            if (oldestRendered == null) oldestRendered = drawing;
+        }
+        void removeRendered(CachedDraw drawing) {
+            if (drawing.previous != null) drawing.previous.next = drawing.next;
+            if (drawing.next != null) drawing.next.previous = drawing.previous;
+            if (oldestRendered == drawing) oldestRendered = drawing.next;
+            if (newestRendered == drawing) newestRendered = drawing.previous;
+            Array<CachedDraw> sizes = rendered.get(drawing.text);
+            sizes.removeValue(drawing, true);
+            if (sizes.size == 0) rendered.remove(drawing.text);
+            renderedCount--; renderedCharacters -= drawing.text.length();
+            drawing.previous = drawing.next = null;
+            drawing.cache.clear();
+        }
+    }
+
+    /** Intrusive access-order LRU: hits allocate nothing and eviction never clears the working set. */
+    private static final class TextLruCache<T> {
+        final ObjectMap<String, TextLruEntry<T>> entries = new ObjectMap<String, TextLruEntry<T>>();
+        TextLruEntry<T> oldest, newest;
+        int characters;
+        T get(String key) {
+            TextLruEntry<T> entry = entries.get(key);
+            if (entry == null) return null;
+            touch(entry);
+            return entry.value;
+        }
+        void put(String key, T value) {
+            if (key.length() > FontTextCache.MAX_TEXT_LENGTH) return;
+            TextLruEntry<T> existing = entries.get(key);
+            if (existing != null) { existing.value = value; touch(existing); return; }
+            while (entries.size >= FontTextCache.MAX_ENTRIES
+                || characters + key.length() > FontTextCache.MAX_CHARACTERS) {
+                TextLruEntry<T> expired = oldest;
+                entries.remove(expired.key); characters -= expired.key.length();
+                oldest = expired.next;
+                if (oldest != null) oldest.previous = null;
+                else newest = null;
+            }
+            TextLruEntry<T> entry = new TextLruEntry<T>(key, value);
+            entries.put(key, entry); characters += key.length(); touch(entry);
+        }
+        void touch(TextLruEntry<T> entry) {
+            if (newest == entry) return;
+            if (entry.previous != null) entry.previous.next = entry.next;
+            if (entry.next != null) entry.next.previous = entry.previous;
+            if (oldest == entry) oldest = entry.next;
+            entry.previous = newest; entry.next = null;
+            if (newest != null) newest.next = entry;
+            newest = entry;
+            if (oldest == null) oldest = entry;
+        }
+        void clear() { entries.clear(); oldest = newest = null; characters = 0; }
+    }
+
+    private static final class TextLruEntry<T> {
+        final String key;
+        T value;
+        TextLruEntry<T> previous, next;
+        TextLruEntry(String key, T value) { this.key = key; this.value = value; }
+    }
+
+    private static final class CachedDraw {
+        final BitmapFontCache cache;
+        final String text;
+        final float size;
+        float packedColor;
+        CachedDraw previous, next;
+        long lastUse;
+        float[][] localPositions;
+        float x = Float.NaN, y = Float.NaN;
+        CachedDraw(BitmapFontCache cache, String text, float size) {
+            this.cache = cache; this.text = text; this.size = size;
+        }
+        void capturePositions() {
+            localPositions = new float[cache.getFont().getRegions().size][];
+            for (int page = 0; page < localPositions.length; page++) {
+                int count = cache.getVertexCount(page);
+                if (count == 0) continue;
+                float[] vertices = cache.getVertices(page);
+                float[] positions = localPositions[page] = new float[count / 5 * 2];
+                for (int vertex = 0, position = 0; vertex < count; vertex += 5) {
+                    positions[position++] = vertices[vertex];
+                    positions[position++] = vertices[vertex + 1];
+                }
+            }
+        }
+        void setPosition(float targetX, float targetY) {
+            if (cache.getFont().usesIntegerPositions()) {
+                targetX = Math.round(targetX); targetY = Math.round(targetY);
+            }
+            if (x == targetX && y == targetY) return;
+            // Repeated captions can travel across a 1000-row document in one frame.
+            // Relative BitmapFontCache translations lose fractions at those offsets;
+            // always derive screen coordinates from immutable local glyph positions.
+            for (int page = 0; page < localPositions.length; page++) {
+                float[] positions = localPositions[page];
+                if (positions == null) continue;
+                float[] vertices = cache.getVertices(page);
+                for (int position = 0, vertex = 0; position < positions.length; vertex += 5) {
+                    vertices[vertex] = positions[position++] + targetX;
+                    vertices[vertex + 1] = positions[position++] + targetY;
+                }
+            }
+            x = targetX; y = targetY;
+        }
+    }
+
+    private static final class MixedRun {
+        final String text;
+        final boolean emoji, newline;
+        final float advance;
+        MixedRun(String text, boolean emoji, boolean newline, float advance) {
+            this.text = text; this.emoji = emoji; this.newline = newline; this.advance = advance;
+        }
+    }
+
+    private static final class MixedText {
+        final Array<MixedRun> runs = new Array<MixedRun>();
+        float advance, lineAdvance;
+        void add(MixedRun run) {
+            runs.add(run);
+            if (run.newline) { advance = Math.max(advance, lineAdvance); lineAdvance = 0; }
+            else lineAdvance += run.advance;
         }
     }
 
@@ -971,13 +1136,15 @@ public final class UiFonts implements Disposable {
 
     private final class DynamicText {
         final Array<DynamicRun> runs = new Array<DynamicRun>();
-        float width, lineWidth;
+        float width, lineWidth, advance, lineAdvance;
         void add(DynamicRun run) {
             runs.add(run);
-            if (run.newline) { width = Math.max(width, lineWidth); lineWidth = 0; }
-            else lineWidth += run.width;
+            if (run.newline) {
+                width = Math.max(width, lineWidth); lineWidth = 0;
+                advance = Math.max(advance, lineAdvance); lineAdvance = 0;
+            } else { lineWidth += run.width; lineAdvance += run.advance; }
         }
-        void finish() { width = Math.max(width, lineWidth); }
+        void finish() { width = Math.max(width, lineWidth); advance = Math.max(advance, lineAdvance); }
     }
 
     private void assertRenderThread() {
@@ -1013,6 +1180,7 @@ public final class UiFonts implements Disposable {
         touchedFonts.clear();
         generatedCjkCodePoints.clear();
         faceCoverage.clear();
+        for (FontTextCache cache : textCaches.values()) cache.clearRendered();
         textCaches.clear();
         emojiRenderer.dispose();
     }

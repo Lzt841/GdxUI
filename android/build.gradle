@@ -37,8 +37,8 @@ android {
     applicationId 'com.lzt841.ui'
     minSdkVersion 21
     targetSdkVersion 35
-    versionCode 1
-    versionName "1.0"
+    versionCode 2
+    versionName projectVersion
     testInstrumentationRunner 'android.test.InstrumentationTestRunner'
   }
   compileOptions {

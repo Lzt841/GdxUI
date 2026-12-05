@@ -2,6 +2,7 @@ package com.lzt841.gdxui.widget;
 
 /** Small immutable Gregorian date/time value that is safe to use on desktop, Android, iOS and GWT. */
 public final class UiDateTime implements Comparable<UiDateTime> {
+    private static final int[] MONTH_WEEKDAY_OFFSETS = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
     public final int year, month, day, hour, minute, second;
 
     public UiDateTime(int year, int month, int day, int hour, int minute) {
@@ -33,10 +34,9 @@ public final class UiDateTime implements Comparable<UiDateTime> {
     }
     /** Monday=0 through Sunday=6. */
     public static int weekdayMonday0(int year, int month, int day) {
-        int[] offsets = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
         int adjustedYear = year - (month < 3 ? 1 : 0);
         int sunday0 = (adjustedYear + adjustedYear / 4 - adjustedYear / 100 + adjustedYear / 400
-            + offsets[month - 1] + day) % 7;
+            + MONTH_WEEKDAY_OFFSETS[month - 1] + day) % 7;
         return (sunday0 + 6) % 7;
     }
     /** Returns the day in the month represented by a Monday-first calendar cell (0-41), or 0 when blank. */

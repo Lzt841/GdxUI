@@ -460,7 +460,9 @@ public class UiNodeGraph extends UiCanvas {
             float startX = portX(connectFrom, connectingPort), startY = portY(connectFrom, connectingPort);
             g.line(startX, startY, pointerWorldX, pointerWorldY, 1.5f, ui.theme().accent, .7f);
         }
-        for (Node node : nodes) drawNode(g, node, alpha);
+        float nodeMargin = Math.max(12, 12 / getZoom());
+        for (Node node : nodes)
+            if (isWorldBoundsVisible(node.x, node.y, node.width, node.height, nodeMargin)) drawNode(g, node, alpha);
         if (selectedEdge != null && isEditingEnabled()) drawEdgeHandles(g, selectedEdge, alpha);
         if (selected != null && selection.size == 1 && isEditingEnabled()) {
             float size = (isTouchInput() ? 12 : 8) / getZoom();
@@ -565,17 +567,21 @@ public class UiNodeGraph extends UiCanvas {
         float c2x = edgeCurve[4], c2y = edgeCurve[5], ex = edgeCurve[6], ey = edgeCurve[7];
         boolean active = edge == selectedEdge || edge == hoveredEdge;
         Color stroke = active ? ui.theme().accent : edge.color == null ? ui.theme().subtle : edge.color;
-        float lastX = sx, lastY = sy;
-        for (int i = 1; i <= EDGE_SEGMENTS; i++) {
-            float t = i / (float)EDGE_SEGMENTS, inv = 1 - t;
-            float x = inv * inv * inv * sx + 3 * inv * inv * t * c1x
-                + 3 * inv * t * t * c2x + t * t * t * ex;
-            float y = inv * inv * inv * sy + 3 * inv * inv * t * c1y + 3 * inv * t * t * c2y + t * t * t * ey;
-            g.line(lastX, lastY, x, y, active ? 3 : 2, stroke, alpha);
-            lastX = x; lastY = y;
+        if (isWorldCurveVisible(sx, sy, c1x, c1y, c2x, c2y, ex, ey, Math.max(12, 12 / getZoom()))) {
+            float lastX = sx, lastY = sy;
+            for (int i = 1; i <= EDGE_SEGMENTS; i++) {
+                float t = i / (float)EDGE_SEGMENTS, inv = 1 - t;
+                float x = inv * inv * inv * sx + 3 * inv * inv * t * c1x
+                    + 3 * inv * t * t * c2x + t * t * t * ex;
+                float y = inv * inv * inv * sy + 3 * inv * inv * t * c1y + 3 * inv * t * t * c2y + t * t * t * ey;
+                g.line(lastX, lastY, x, y, active ? 3 : 2, stroke, alpha);
+                lastX = x; lastY = y;
+            }
+            float tangentX = ex - c2x, tangentY = ey - c2y;
+            drawArrow(g, ex, ey, tangentX, tangentY, active ? ui.theme().accent : edge.color == null ? ui.theme().accent : edge.color, alpha);
         }
-        float tangentX = ex - c2x, tangentY = ey - c2y;
-        drawArrow(g, ex, ey, tangentX, tangentY, active ? ui.theme().accent : edge.color == null ? ui.theme().accent : edge.color, alpha);
+        // Labels can be placed inside the viewport with a leader even when the
+        // curve is outside it. Keep their retained layout and hit boxes alive.
         if (!edge.label.isEmpty()) {
             float inverseZoom = 1 / getZoom();
             float maximumTextWidth = Math.min(220, Math.max(0, getWidth() - 28)) * inverseZoom;

@@ -142,6 +142,7 @@ public abstract class UiControl extends Widget {
         if (!focusable && isFocused()) getStage().setKeyboardFocus(null);
     }
     public void setDisabled(boolean disabled) {
+        if (this.disabled == disabled) return;
         this.disabled = disabled;
         if (disabled) {
             cancelInteractionState();

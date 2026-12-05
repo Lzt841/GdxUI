@@ -35,6 +35,11 @@ public final class UiDateTimePicker extends UiButton {
     private BiConsumer<UiDateTime, UiDateTime> rangeChange;
     private boolean rangeSelection;
     private Popup popup;
+    private UiDateTime captionValue, captionStart, captionEnd;
+    private Mode captionMode;
+    private Precision captionPrecision;
+    private boolean captionRange;
+    private String caption;
 
     public UiDateTimePicker(UiContext ui) {
         super(ui, "", UiButton.Variant.SECONDARY);
@@ -173,12 +178,24 @@ public final class UiDateTimePicker extends UiButton {
     }
 
     @Override public void draw(Batch batch, float parentAlpha) {
-        String label = rangeSelection && rangeStart != null && rangeEnd != null
-            ? displayValue(rangeStart) + " – " + displayValue(rangeEnd) : displayValue(value);
-        setText(label);
+        setText(caption());
         accessibleName(ui.tr(mode == Mode.DATE || mode == Mode.MONTH || mode == Mode.YEAR ? "date.chooseDate" : "date.choose"));
         selected(isOpen());
         super.draw(batch, parentAlpha);
+    }
+
+    String caption() {
+        if (caption == null || captionMode != mode || captionPrecision != precision || captionRange != rangeSelection
+            || !sameDate(captionValue, value) || !sameDate(captionStart, rangeStart) || !sameDate(captionEnd, rangeEnd)) {
+            caption = rangeSelection && rangeStart != null && rangeEnd != null
+                ? displayValue(rangeStart) + " – " + displayValue(rangeEnd) : displayValue(value);
+            captionValue = value; captionStart = rangeStart; captionEnd = rangeEnd;
+            captionMode = mode; captionPrecision = precision; captionRange = rangeSelection;
+        }
+        return caption;
+    }
+    private static boolean sameDate(UiDateTime left, UiDateTime right) {
+        return left == right || left != null && left.equals(right);
     }
     private String displayValue(UiDateTime value) {
         if (mode == Mode.MONTH) return String.format(java.util.Locale.ROOT, "%04d-%02d", value.year, value.month);
@@ -195,6 +212,7 @@ public final class UiDateTimePicker extends UiButton {
         private float panelHeight = basePanelHeight, footerExtraHeight;
         private int year = value.year, month = value.month, day = value.day, hour = value.hour, minute = value.minute;
         private UiDateTime draftStart = rangeStart, draftEnd = rangeEnd;
+        private final CalendarGrid calendarGrid = new CalendarGrid();
         private boolean activeRangeEnd;
         private final UiNumberField hourEditor = new UiNumberField(ui, 0, 23, 1, value.hour);
         private final UiNumberField minuteEditor = new UiNumberField(ui, 0, 59, 1, value.minute);
@@ -434,7 +452,7 @@ public final class UiDateTimePicker extends UiButton {
             else { revealSelected(); ui.requestRendering(); }
         }
         private UiDateTime dateAtCell(int cell) {
-            return calendarDateAtCell(new UiDateTime(year, month, 1, hour, minute, secondDraft), cell, firstDayOfWeek);
+            return calendarGrid.dateAtCell(year, month, hour, minute, secondDraft, firstDayOfWeek, cell);
         }
         private int periodCellAt(float localX, float localY) {
             float top = panelHeight - 112;
@@ -766,6 +784,24 @@ public final class UiDateTimePicker extends UiButton {
     }
     /** Date taps commit directly; month/year and date-time choices remain drafts until confirmed. */
     static boolean shouldConfirmSelection(Mode mode) { return mode == Mode.DATE; }
+
+    /** Fixed-size retained calendar; changing the draft time also refreshes cell values. */
+    static final class CalendarGrid {
+        private long signature = Long.MIN_VALUE;
+        private final UiDateTime[] cells = new UiDateTime[42];
+
+        UiDateTime dateAtCell(int year, int month, int hour, int minute, int second, int firstDayOfWeek, int cell) {
+            if (cell < 0 || cell >= cells.length) throw new IllegalArgumentException("Calendar cell must be between 0 and 41");
+            if (firstDayOfWeek < 0 || firstDayOfWeek > 6) throw new IllegalArgumentException("First day must be Monday=0 through Sunday=6");
+            long key = (((((year * 12L + month) * 24 + hour) * 60 + minute) * 60 + second) * 7 + firstDayOfWeek);
+            if (signature != key) {
+                UiDateTime first = new UiDateTime(year, month, 1, hour, minute, second);
+                for (int i = 0; i < cells.length; i++) cells[i] = calendarDateAtCell(first, i, firstDayOfWeek);
+                signature = key;
+            }
+            return cells[cell];
+        }
+    }
 
     static UiDateTime calendarDateAtCell(UiDateTime month, int cell) {
         return calendarDateAtCell(month, cell, 0);

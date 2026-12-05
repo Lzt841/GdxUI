@@ -11,7 +11,7 @@ platform 35 are required; set `ANDROID_HOME` or provide an ignored
 `tools/release-consumer/local.properties` containing `sdk.dir`.
 
 ```powershell
-.\gradlew.bat -p tools/release-consumer verifyReleaseConsumer '-PreleaseVersion=v1.0.0'
+.\gradlew.bat -p tools/release-consumer verifyReleaseConsumer '-PreleaseVersion=v1.1.0'
 ```
 
 The default group is `com.github.Lzt841.GdxUI`, with modules resolved exclusively
@@ -20,7 +20,7 @@ repository before publishing, pass its absolute path or a repository URL:
 
 ```powershell
 .\gradlew.bat -p tools/release-consumer verifyReleaseConsumer `
-  '-PreleaseVersion=v1.0.0' `
+  '-PreleaseVersion=v1.1.0' `
   '-PpublicationRepository=D:\Project\GdxUI\build\release-repository'
 ```
 

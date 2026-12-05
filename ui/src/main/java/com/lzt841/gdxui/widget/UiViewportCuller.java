@@ -66,6 +66,13 @@ final class UiViewportCuller {
     }
 
     private void toLocalBounds(Actor actor, Rectangle source, Rectangle target) {
+        // Tables and UI structural groups normally disable transforms. Avoid
+        // converting all four corners for a plain translation on every frame.
+        if (actor instanceof Group && !((Group)actor).isTransform()
+            || actor.getRotation() == 0 && actor.getScaleX() == 1 && actor.getScaleY() == 1) {
+            target.set(source.x - actor.getX(), source.y - actor.getY(), source.width, source.height);
+            return;
+        }
         float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
         float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
         for (int corner = 0; corner < 4; corner++) {

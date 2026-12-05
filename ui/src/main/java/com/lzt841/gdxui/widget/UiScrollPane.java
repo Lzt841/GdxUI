@@ -465,7 +465,9 @@ public class UiScrollPane extends WidgetGroup implements UiScrollTarget {
             fadeTimer += Math.max(0, delta);
             if (fadeTimer > 1.4f) fadeVisible = false;
         }
-        if (animating || fadeVisible) ui.requestRendering();
+        // A persistent scrollbar has no fade animation to advance. Retaining
+        // fadeVisible must not keep a non-continuous application awake forever.
+        if (animating || fadeVisible && fadeScrollBars) ui.requestRendering();
     }
     private static float approach(float a, float b, float t) { return Math.abs(b - a) < .2f ? b : a + (b - a) * t; }
 

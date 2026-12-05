@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+## 1.1.0 — 2026-12-05
+
+### Components and layouts
+
+- Add responsive `UiForm` and `UiFormItem` with required/custom validation, inline feedback, server errors and focus handling.
+- Add `UiRangeSlider` with two stepped endpoints, cancellable changes and keyboard/touch support.
+- Add `UiDropdown`, reusing `UiButton` and the existing action-menu overlay.
+- Add responsive `UiDescriptions`, `UiStatistic` and `UiResult` for business details, metrics and result states.
+- Add English/Chinese interactive gallery samples, behavior tests and actual GL regression fixtures for the new components. See [BUSINESS_COMPONENTS.md](docs/BUSINESS_COMPONENTS.md).
+- Fix natural caption width for trailing-icon buttons and minimum-width constraints in gallery card headings and descriptions.
+- Add `UiTreeSelect` with stable keyed hierarchy, virtualized tree navigation and explicit confirmation/cancellation.
+- Add `UiTransfer` with keyed source/target membership, cancellable changes, independent virtualized scrolling and a stacked narrow layout.
+- Add `UiFlexLayout`, `UiStackLayout` and `UiAspectRatio` for weighted rows/columns, layered content and ratio-preserving previews.
+
+### Performance
+
+- Retain bounded LRU font geometry and mixed-text runs; use absolute vertex positioning to avoid cumulative float drift.
+- Retain document grapheme indexes for caret/word navigation and incrementally measure changed unwrapped text-area lines.
+- Retain clipped table cells, tab metrics, chart-axis labels, picker captions and calendar cells; cache closed select widths and button ellipsis results.
+- Cull timeline events/long descriptions and offscreen graph geometry conservatively, including transformed scroll ancestry.
+- Stop redundant rendering requests from unchanged disabled states and persistent scrollbars while preserving active animations.
+- Document measured before/after allocations, CPU work and exact pixel checks in [PERFORMANCE_1_1.md](docs/PERFORMANCE_1_1.md). Font rasterization and antialiasing settings are unchanged.
+
 ## 1.0.0 — 2026-12-05
 
 First version of GdxUI, a self-drawn application UI framework for libGDX.

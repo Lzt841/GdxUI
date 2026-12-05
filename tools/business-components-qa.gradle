@@ -1,0 +1,34 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/business-components-qa')
+    def compileQa = desktop.tasks.register('compileBusinessComponentsQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/BusinessComponentsQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def fixtures = []
+    [[900, 800], [390, 844], [320, 640]].each { dimensions ->
+        def task = desktop.tasks.register("businessComponentsQa${dimensions[0]}", JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('BusinessComponentsQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            maxHeapSize = '256m'
+            jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+            args dimensions[0].toString(), dimensions[1].toString(),
+                gradle.rootProject.file("build/visual-qa/business-components/${dimensions[0]}x${dimensions[1]}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+        if (!fixtures.isEmpty()) { def previous = fixtures.last(); task.configure { mustRunAfter previous } }
+        fixtures.add(task)
+    }
+    desktop.tasks.register('businessComponentsQa') {
+        dependsOn fixtures
+        group = 'verification'
+        description = 'Real GL layout and Stage interaction checks for the business component expansion.'
+    }
+}

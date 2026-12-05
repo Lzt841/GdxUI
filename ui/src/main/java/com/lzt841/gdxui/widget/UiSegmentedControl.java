@@ -23,6 +23,7 @@ public final class UiSegmentedControl extends UiControl {
     private int pressedIndex = -1;
     private int pressedPointer = -1;
     private Consumer<Integer> change;
+    private final com.badlogic.gdx.math.Vector2 pointerPoint = new com.badlogic.gdx.math.Vector2();
 
     public UiSegmentedControl(UiContext ui, String... values) {
         super(ui);
@@ -134,9 +135,10 @@ public final class UiSegmentedControl extends UiControl {
                     Math.max(0, segmentWidth - inset * 2), Math.max(0, getHeight() - inset * 2), radius - 1,
                     1, ui.theme().border, alpha);
             }
+            int hoveredIndex = isHovered() ? indexAt(pointerLocalX(), getHeight() * .5f) : -1;
             for (int i = 0; i < items.size(); i++) {
                 float left = getX() + i * segmentWidth;
-                if (i != selected && isHovered() && indexAt(pointerLocalX(), getHeight() * .5f) == i) {
+                if (i != selected && hoveredIndex == i) {
                     ui.renderer().roundRect(batch, left + 3, getY() + 3, Math.max(0, segmentWidth - 6),
                         Math.max(0, getHeight() - 6), radius - 1, ui.theme().hover, alpha * .6f);
                 }
@@ -153,7 +155,7 @@ public final class UiSegmentedControl extends UiControl {
     }
     private float pointerLocalX() {
         if (getStage() == null || com.badlogic.gdx.Gdx.input == null) return -1;
-        com.badlogic.gdx.math.Vector2 point = getStage().screenToStageCoordinates(new com.badlogic.gdx.math.Vector2(com.badlogic.gdx.Gdx.input.getX(), com.badlogic.gdx.Gdx.input.getY()));
+        com.badlogic.gdx.math.Vector2 point = getStage().screenToStageCoordinates(pointerPoint.set(com.badlogic.gdx.Gdx.input.getX(), com.badlogic.gdx.Gdx.input.getY()));
         return stageToLocalCoordinates(point).x;
     }
 }

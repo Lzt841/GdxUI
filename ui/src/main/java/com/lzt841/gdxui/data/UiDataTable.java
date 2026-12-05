@@ -31,6 +31,12 @@ public class UiDataTable extends UiControl {
     private int hoveredRow = -1;
     private Consumer<String[]> selection;
     private final Vector2 cullPoint = new Vector2();
+    // Keep only a viewport-sized window of prepared cells, not a second copy
+    // of the entire dataset. Consecutive visible rows occupy distinct slots.
+    private final CachedRow[] clippedRows;
+    private String[] clippedHeaders;
+    private long clippedGeneration = Long.MIN_VALUE;
+    private float clippedWidth = Float.NaN;
     private static final float HEADER = UiTokens.HEIGHT_TOUCH_TARGET, ROW = UiTokens.HEIGHT_TOUCH_TARGET;
 
     public UiDataTable(UiContext ui, String... columns) {
@@ -38,6 +44,7 @@ public class UiDataTable extends UiControl {
         if (columns == null || columns.length == 0) throw new IllegalArgumentException("Columns are required");
         this.columns = Arrays.copyOf(columns, columns.length);
         for (String column : this.columns) if (column == null) throw new IllegalArgumentException("Column labels cannot be null");
+        clippedRows = new CachedRow[Math.max(1, Math.min(128, 2048 / columns.length))];
         weights = new float[columns.length];
         Arrays.fill(weights, 1f / columns.length);
         addCaptureListener(new InputListener() {
@@ -90,6 +97,7 @@ public class UiDataTable extends UiControl {
         if (!Float.isFinite(total)) throw new IllegalArgumentException("Total column weight must be finite");
         weights = Arrays.copyOf(values, values.length);
         for (int i = 0; i < weights.length; i++) weights[i] /= total;
+        invalidateClippedText();
         invalidateHierarchy();
         ui.requestRendering();
         return this;
@@ -104,6 +112,7 @@ public class UiDataTable extends UiControl {
             next[i] = Arrays.copyOf(values[i], columns.length);
         }
         rows = next;
+        invalidateClippedText();
         selected = -1;
         sortedColumn = -1;
         hoveredRow = -1;
@@ -194,6 +203,49 @@ public class UiDataTable extends UiControl {
         }
         return text.substring(0, boundaries[low]) + "...";
     }
+
+    private void invalidateClippedText() {
+        Arrays.fill(clippedRows, null);
+        clippedHeaders = null;
+        clippedGeneration = Long.MIN_VALUE;
+    }
+
+    private void prepareTextCache() {
+        long generation = ui.fonts().generation();
+        if (clippedGeneration == generation && clippedWidth == getWidth()) return;
+        invalidateClippedText();
+        clippedWidth = getWidth();
+        clippedGeneration = generation;
+    }
+
+    String[] clippedRow(int row) {
+        prepareTextCache();
+        int slot = row % clippedRows.length;
+        CachedRow cached = clippedRows[slot];
+        String[] source = rows[row];
+        // Sorting keeps the row arrays but moves their indices. Identity also
+        // prevents an old slot from being reused for a different sorted row.
+        if (cached != null && cached.source == source) return cached.values;
+        String[] values = new String[columns.length];
+        for (int i = 0; i < values.length; i++) values[i] = clip(source[i], getWidth() * weights[i] - 28, 12, false);
+        clippedRows[slot] = new CachedRow(source, values);
+        return values;
+    }
+
+    private String[] clippedHeaders() {
+        prepareTextCache();
+        if (clippedHeaders == null) {
+            clippedHeaders = new String[columns.length];
+            for (int i = 0; i < columns.length; i++) clippedHeaders[i] = clip(columns[i], getWidth() * weights[i] - 40, 11, true);
+        }
+        return clippedHeaders;
+    }
+
+    private static final class CachedRow {
+        final String[] source, values;
+        CachedRow(String[] source, String[] values) { this.source = source; this.values = values; }
+    }
+
     @Override public void draw(Batch batch, float parentAlpha) {
         float alpha = parentAlpha * getColor().a * (isDisabled() ? .45f : 1);
         float top = getY() + getHeight();
@@ -202,9 +254,10 @@ public class UiDataTable extends UiControl {
         ui.renderer().roundRect(batch, getX(), top - header, getWidth(), header, UiTokens.RADIUS_SURFACE, ui.theme().surfaceAlt, alpha);
         ui.renderer().rect(batch, getX(), top - header, getWidth(), Math.min(header - 8, 8), ui.theme().surfaceAlt, alpha);
         float x = getX();
+        String[] captions = clippedHeaders();
         for (int column = 0; column < columns.length; column++) {
             float width = getWidth() * weights[column];
-            String caption = clip(columns[column], width - 40, 11, true);
+            String caption = captions[column];
             ui.fonts().drawMedium(batch, caption, x + 14, ui.fonts().centeredMediumBaseline(top - header, header, 11), 11, ui.theme().muted, alpha);
             if (sortedColumn == column && width >= 28) {
                 float centerX = x + width - 18, centerY = top - header * .5f;
@@ -226,6 +279,7 @@ public class UiDataTable extends UiControl {
         int firstRow = firstVisibleRow(getHeight(), header, rowHeight, visibleTop, rows.length);
         int lastRow = lastVisibleRow(getHeight(), header, rowHeight, visibleBottom, rows.length);
         for (int row = firstRow; row < lastRow; row++) {
+            String[] visibleValues = clippedRow(row);
             float y = top - header - (row + 1) * rowHeight;
             if (row == selected) {
                 ui.renderer().rect(batch, getX(), y, getWidth(), rowHeight, ui.theme().accentSoft, alpha * .68f);
@@ -237,7 +291,7 @@ public class UiDataTable extends UiControl {
             for (int column = 0; column < columns.length; column++) {
                 float width = getWidth() * weights[column];
                 String value = rows[row][column];
-                ui.fonts().draw(batch, clip(value, width - 28, 12, false), x + 14, ui.fonts().centeredBaseline(y, rowHeight, 12), 12,
+                ui.fonts().draw(batch, visibleValues[column], x + 14, ui.fonts().centeredBaseline(y, rowHeight, 12), 12,
                     "Ready".equals(value) ? ui.theme().success : column == 0 ? ui.theme().text : ui.theme().muted, alpha);
                 x += width;
             }

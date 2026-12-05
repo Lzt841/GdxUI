@@ -57,6 +57,9 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
     private float blinkTime;
     private float visualWidth = -1;
     private String visualText;
+    private String measuredDocument;
+    private boolean measuredWrapping, measuredLineNumbers;
+    private long textLineMeasurementCount;
     private long visualFontGeneration = Long.MIN_VALUE;
     private float widestVisualLine, cachedNumberWidth;
     private int numberWidthDigits = -1;
@@ -97,16 +100,24 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         final String text, numberText;
         final float numberAdvance;
         VisualLine(int start, int end, int logicalLine) {
+            textLineMeasurementCount++;
             this.start = start; this.end = end; this.logicalLine = logicalLine;
             text = model.getText().substring(start, end);
             numberText = Integer.toString(logicalLine + 1);
             numberAdvance = lineNumbers ? ui.fonts().monoAdvance(numberText, FONT_SIZE) : 0;
             int[] local = UiTextBoundary.boundaries(text);
             advances = ui.fonts().monoCaretAdvances(text, local, FONT_SIZE);
-            indices = new int[local.length];
-            for (int i = 0; i < local.length; i++) indices[i] = start + local[i];
+            indices = local;
+        }
+        VisualLine(int start, int end, int logicalLine, VisualLine measured) {
+            this.start = start; this.end = end; this.logicalLine = logicalLine;
+            text = measured.text; indices = measured.indices; advances = measured.advances;
+            numberText = logicalLine == measured.logicalLine ? measured.numberText : Integer.toString(logicalLine + 1);
+            numberAdvance = !lineNumbers ? 0 : measuredLineNumbers && logicalLine == measured.logicalLine
+                ? measured.numberAdvance : ui.fonts().monoAdvance(numberText, FONT_SIZE);
         }
         float xAt(int index) {
+            index -= start;
             int low = 0, high = indices.length - 1;
             while (low < high) {
                 int middle = (low + high) >>> 1;
@@ -122,7 +133,7 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
                 if (x < (advances[middle] + advances[middle + 1]) * .5f) high = middle;
                 else low = middle + 1;
             }
-            return indices[low];
+            return start + indices[low];
         }
     }
     public UiTextArea(UiContext ui) { this(ui, ""); }
@@ -624,13 +635,41 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         long fontGeneration = ui.fonts().generation();
         if (getWidth() == visualWidth && model.getText().equals(visualText)
             && fontGeneration == visualFontGeneration && !visualLines.isEmpty()) return visualLines;
+        // A normal edit changes one logical line, not every line's glyph
+        // advances. Retain measurements for the unchanged prefix and suffix;
+        // line wrappers remap document offsets and line numbers after inserts.
+        String document = model.getText();
+        List<VisualLine> previous = !wrapping && !measuredWrapping && measuredDocument != null
+            && fontGeneration == visualFontGeneration ? new ArrayList<VisualLine>(visualLines) : null;
+        int prefix = 0, suffix = 0;
+        if (previous != null) {
+            int limit = Math.min(document.length(), measuredDocument.length());
+            while (prefix < limit && document.charAt(prefix) == measuredDocument.charAt(prefix)) prefix++;
+            while (suffix < limit - prefix && document.charAt(document.length() - suffix - 1)
+                == measuredDocument.charAt(measuredDocument.length() - suffix - 1)) suffix++;
+        }
         visualWidth = getWidth(); visualText = model.getText(); visualFontGeneration = fontGeneration; visualLines.clear(); widestVisualLine = 0;
         float wrapWidth = Math.max(FONT_SIZE, getWidth() - leftInset() - 12);
         int[] starts = model.lineStarts();
         int[] boundaries = wrapping ? UiTextBoundary.boundaries(model.getText()) : null;
         for (int line = 0; line < starts.length; line++) {
             int start = starts[line], end = line + 1 < starts.length ? starts[line + 1] - 1 : model.getText().length();
-            if (!wrapping || start == end) { visualLines.add(new VisualLine(start, end, line)); continue; }
+            if (!wrapping || start == end) {
+                VisualLine retained = null;
+                if (previous != null) {
+                    int oldIndex = end <= prefix ? line : start >= document.length() - suffix
+                        ? line - (starts.length - previous.size()) : -1;
+                    if (oldIndex >= 0 && oldIndex < previous.size()) {
+                        VisualLine old = previous.get(oldIndex);
+                        int shift = end <= prefix ? 0 : document.length() - measuredDocument.length();
+                        if (old.start + shift == start && old.end + shift == end) retained = old;
+                    }
+                }
+                visualLines.add(retained == null ? new VisualLine(start, end, line)
+                    : retained.start == start && retained.end == end && retained.logicalLine == line
+                        && measuredLineNumbers == lineNumbers ? retained : new VisualLine(start, end, line, retained));
+                continue;
+            }
             int chunkStart = start;
             int boundaryIndex = java.util.Arrays.binarySearch(boundaries, start);
             while (chunkStart < end) {
@@ -655,8 +694,11 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         }
         if (visualLines.isEmpty()) visualLines.add(new VisualLine(0, 0, 0));
         for (VisualLine line : visualLines) widestVisualLine = Math.max(widestVisualLine, line.advances[line.advances.length - 1]);
+        measuredDocument = document; measuredWrapping = wrapping; measuredLineNumbers = lineNumbers;
         return visualLines;
     }
+    /** Diagnostic counter: actual line measurements, excluding reused unchanged lines. */
+    public long getTextLineMeasurementCount() { return textLineMeasurementCount; }
     private int visualIndexForCaret(int index) {
         List<VisualLine> lines = visualLines();
         int low = 0, high = lines.size() - 1;

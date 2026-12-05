@@ -7,6 +7,7 @@ import java.util.ArrayDeque;
 /** Platform independent single-line editing model, including selection and undo. */
 public final class TextEditModel {
     private String text = "";
+    private final UiTextBoundary.Index graphemes = new UiTextBoundary.Index();
     private int caret;
     private int anchor;
     private int maxLength = Integer.MAX_VALUE;
@@ -55,16 +56,16 @@ public final class TextEditModel {
     public void selectWordAt(int position) {
         int point = boundary(Math.max(0, Math.min(text.length(), position)));
         if (text.isEmpty()) { caret = anchor = 0; return; }
-        if (point == text.length()) point = UiTextBoundary.previous(text, point);
+        if (point == text.length()) point = graphemes.previous(text, point);
         int kind = wordKind(text.codePointAt(point));
-        int start = point, end = UiTextBoundary.next(text, point);
+        int start = point, end = graphemes.next(text, point);
         while (start > 0) {
-            int previous = UiTextBoundary.previous(text, start);
+            int previous = graphemes.previous(text, start);
             if (wordKind(text.codePointAt(previous)) != kind) break;
             start = previous;
         }
         while (end < text.length() && wordKind(text.codePointAt(end)) == kind)
-            end = UiTextBoundary.next(text, end);
+            end = graphemes.next(text, end);
         anchor = start; caret = end;
     }
     /** Sets both selection endpoints while keeping them on Unicode grapheme boundaries. */
@@ -79,8 +80,8 @@ public final class TextEditModel {
         if (!select && hasSelection()) { setCaret(direction < 0 ? getSelectionStart() : getSelectionEnd(), false); return; }
         int next = caret;
         if (byWord) next = wordBoundary(caret, direction);
-        else if (direction < 0 && caret > 0) next = UiTextBoundary.previous(text, caret);
-        else if (direction > 0 && caret < text.length()) next = UiTextBoundary.next(text, caret);
+        else if (direction < 0 && caret > 0) next = graphemes.previous(text, caret);
+        else if (direction > 0 && caret < text.length()) next = graphemes.next(text, caret);
         setCaret(next, select);
     }
     public boolean insert(String insertion) {
@@ -89,8 +90,9 @@ public final class TextEditModel {
     /** Applies text supplied by a platform IME while retaining its selection. */
     boolean replaceExternal(String value, int nextCaret, int nextAnchor) {
         String clean = limit(sanitize(value), maxLength);
-        int caretValue = boundary(clean, Math.max(0, Math.min(clean.length(), nextCaret)));
-        int anchorValue = boundary(clean, Math.max(0, Math.min(clean.length(), nextAnchor)));
+        if (clean.equals(text)) clean = text;
+        int caretValue = graphemes.floor(clean, Math.max(0, Math.min(clean.length(), nextCaret)));
+        int anchorValue = graphemes.floor(clean, Math.max(0, Math.min(clean.length(), nextAnchor)));
         if (clean.equals(text)) {
             caret = caretValue; anchor = anchorValue; return false;
         }
@@ -112,14 +114,14 @@ public final class TextEditModel {
         if (hasSelection()) return insert("");
         if (caret == 0) return false;
         State before = state();
-        anchor = byWord ? wordBoundary(caret, -1) : UiTextBoundary.previous(text, caret);
+        anchor = byWord ? wordBoundary(caret, -1) : graphemes.previous(text, caret);
         return replaceSelection("", before);
     }
     public boolean deleteForward(boolean byWord) {
         if (hasSelection()) return insert("");
         if (caret == text.length()) return false;
         State before = state();
-        anchor = byWord ? wordBoundary(caret, 1) : UiTextBoundary.next(text, caret);
+        anchor = byWord ? wordBoundary(caret, 1) : graphemes.next(text, caret);
         return replaceSelection("", before);
     }
     public boolean undo() {
@@ -134,28 +136,24 @@ public final class TextEditModel {
     private void restore(State state) { text = state.text; caret = state.caret; anchor = state.anchor; }
     private void remember(State before) { undo.push(before); while (undo.size() > 100) undo.removeLast(); redo.clear(); }
     private int boundary(int position) {
-        return boundary(text, position);
-    }
-    private static int boundary(String value, int position) {
-        if (position > 0 && position < value.length() && Character.isLowSurrogate(value.charAt(position)) && Character.isHighSurrogate(value.charAt(position - 1))) return position - 1;
-        return UiTextBoundary.floor(value, position);
+        return graphemes.floor(text, position);
     }
     private int wordBoundary(int position, int direction) {
         int next = position;
         if (direction < 0) {
-            while (next > 0 && Character.isWhitespace(text.codePointBefore(next))) next = UiTextBoundary.previous(text, next);
+            while (next > 0 && Character.isWhitespace(text.codePointBefore(next))) next = graphemes.previous(text, next);
             if (next > 0) {
                 int kind = wordKind(text.codePointBefore(next));
                 while (next > 0 && wordKind(text.codePointBefore(next)) == kind)
-                    next = UiTextBoundary.previous(text, next);
+                    next = graphemes.previous(text, next);
             }
         } else {
             if (next < text.length()) {
                 int kind = wordKind(text.codePointAt(next));
                 while (next < text.length() && wordKind(text.codePointAt(next)) == kind)
-                    next = UiTextBoundary.next(text, next);
+                    next = graphemes.next(text, next);
             }
-            while (next < text.length() && Character.isWhitespace(text.codePointAt(next))) next = UiTextBoundary.next(text, next);
+            while (next < text.length() && Character.isWhitespace(text.codePointAt(next))) next = graphemes.next(text, next);
         }
         return next;
     }

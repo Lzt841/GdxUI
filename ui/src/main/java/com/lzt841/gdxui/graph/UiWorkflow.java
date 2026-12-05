@@ -566,7 +566,9 @@ public class UiWorkflow extends UiCanvas {
             g.line(connectingFrom.x + connectingFrom.width, connectingFrom.y + connectingFrom.height * .5f,
                 dragX, dragY, 2, ui.theme().accent, .82f);
         }
-        for (Step step : steps) drawStep(g, step, alpha);
+        float nodeMargin = Math.max(12, 12 / getZoom());
+        for (Step step : steps)
+            if (isWorldBoundsVisible(step.x, step.y, step.width, step.height, nodeMargin)) drawStep(g, step, alpha);
         if (selecting && selectionBox.width > 0 && selectionBox.height > 0) {
             g.rect(selectionBox.x, selectionBox.y, selectionBox.width, selectionBox.height, ui.theme().accent, .12f);
             g.border(selectionBox.x, selectionBox.y, selectionBox.width, selectionBox.height, 2, 1, ui.theme().accent, .9f);
@@ -654,15 +656,17 @@ public class UiWorkflow extends UiCanvas {
         float c1x = sx + bend, c1y = sy, c2x = ex - bend, c2y = ey;
         Color color = edge == selectedTransition ? ui.theme().accent : edge.active ? ui.theme().success : ui.theme().subtle;
         float thickness = edge == selectedTransition ? 2.8f : 1.8f;
-        float lx = sx, ly = sy;
-        for (int i = 1; i <= 16; i++) {
-            float t = i / 16f, inv = 1 - t;
-            float px = inv * inv * inv * sx + 3 * inv * inv * t * c1x + 3 * inv * t * t * c2x + t * t * t * ex;
-            float py = inv * inv * inv * sy + 3 * inv * inv * t * c1y + 3 * inv * t * t * c2y + t * t * t * ey;
-            g.line(lx, ly, px, py, thickness, color, alpha); lx = px; ly = py;
+        if (isWorldCurveVisible(sx, sy, c1x, c1y, c2x, c2y, ex, ey, Math.max(12, 12 / getZoom()))) {
+            float lx = sx, ly = sy;
+            for (int i = 1; i <= 16; i++) {
+                float t = i / 16f, inv = 1 - t;
+                float px = inv * inv * inv * sx + 3 * inv * inv * t * c1x + 3 * inv * t * t * c2x + t * t * t * ex;
+                float py = inv * inv * inv * sy + 3 * inv * inv * t * c1y + 3 * inv * t * t * c2y + t * t * t * ey;
+                g.line(lx, ly, px, py, thickness, color, alpha); lx = px; ly = py;
+            }
+            g.line(ex - 8, ey + 4, ex, ey, 1.8f, color, alpha);
+            g.line(ex - 8, ey - 4, ex, ey, 1.8f, color, alpha);
         }
-        g.line(ex - 8, ey + 4, ex, ey, 1.8f, color, alpha);
-        g.line(ex - 8, ey - 4, ex, ey, 1.8f, color, alpha);
         if (!edge.label.isEmpty()) {
             float inverseZoom = 1 / getZoom();
             float maximum = Math.min(220, Math.max(0, getWidth() - 28)) * inverseZoom;
