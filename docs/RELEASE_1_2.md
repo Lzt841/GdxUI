@@ -50,3 +50,14 @@ JitPack 的 Gradle 文档 variant 文件名重写问题仍按实际远程结果�
 Android AAR 和消费编译不等于所有真机键盘、触摸和异步文件读取宿主都已经验证；iOS Java 发布不生成 IPA，不代表原生运行通过。GWT 编辑器与 Pixmap/Buffer 工具链兼容仍有已记录的限制，见 [1.1 性能报告](PERFORMANCE_1_1.md)。
 
 应用监听器抛错时，控件负责恢复自己的业务事务并传播异常。libGDX 1.14.0 的 `Actor.notify()` 在监听器抛错后可能跳过内部监听器迭代收尾；本版本没有修改上游依赖。新增测试使用一次性故障监听器验证自身状态与重试，不将上游迭代器恢复列为已经修复的能力。
+
+## 远程发布记录
+
+- 标签 `v1.2.0` 指向 `012d8548ebfee67f29c18d4aabb76edd67515c1b`，原有 `v1.0.0`、`v1.1.0` 标签保留。
+- GitHub 主分支检查 `47705827831`、标签检查 `47707143564` 均成功；每次包含九库测试/构建/消费与独立 software GL 作业。
+- JitPack 返回 `status=ok`、JDK 17、九模块，构建提交与标签相同。
+- 从 JitPack 下载全部 **45 个文件**，必需审计全部通过，包括源码、Javadoc、AAR 内嵌 classes、POM 内部坐标、主变体哈希、30 项新 API 及运行时许可资源。
+- 独立 Gradle user home 预先没有任何 `v1.2.0` 产物，只复用旧版验证的第三方工具缓存。远程消费以 `--rerun-tasks` 重编译 desktop、Android、iOS，全部九模块和十八个文档附件通过，不使用 `mavenLocal()` 或源码替代。
+- JitPack 仍将顶层 Gradle component 改为仓库坐标，并将文档文件名改为无 classifier 的 `.jar`，Android 主产物仍为 `.aar`。Maven POM 消费及实际文档附件有效；审计工具识别这两个精确兼容项，仍严格核对主文件及所有附件大小和哈希。
+
+发布附件为 `GdxUI-1.2.0-libraries.zip`、`GdxUI-1.2.0-showcase.jar` 和 `SHA256SUMS.txt`，已按 GitHub 返回的 size/digest 逐项核对。工作区证据位于 `build/release-1.2/`；清理 build 会移除本机日志，公开结果以 GitHub Release 及 CI 附件为准。

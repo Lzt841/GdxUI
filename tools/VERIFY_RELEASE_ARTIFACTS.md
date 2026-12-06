@@ -31,7 +31,9 @@ runtime files must name the correct main artifact and match its size and hashes.
 
 For `jitpack.io` only, two exact upstream metadata rewrites are recorded as
 compatibility findings: the component rewritten to the root repository
-coordinates, and documentation file names rewritten to the main artifact name.
+coordinates, and documentation file names rewritten to the unclassified JAR name.
+For Android modules this is `module-version.jar`, while the correct main
+publication remains `module-version.aar`.
 The latter is accepted only when the declared size and hashes match the actual
 separately verified source/Javadoc JAR. Arbitrary metadata errors, incorrect
 main variants and missing or incorrect POM/ZIP files fail the run. Consumers

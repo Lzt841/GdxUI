@@ -173,7 +173,9 @@ def main():
                 compatibility.append({"module": module, "issue": "JitPack component coordinates rewritten to root", "actual": coords})
             else:
                 check(coords == expected_coords, module, "Gradle metadata coordinates", coords)
-            main_name = module + "-" + args.version + "." + expected_packaging
+            # JitPack removes documentation classifiers but keeps their JAR
+            # extension, including when the library's main artifact is an AAR.
+            rewritten_doc_name = module + "-" + args.version + ".jar"
             usages, doc_types = set(), set()
             for variant in metadata.get("variants", []):
                 for dep in variant.get("dependencies", []):
@@ -195,9 +197,9 @@ def main():
                 check(len(files) == 1 and "available-at" not in variant, module, "metadata variant has one local artifact", variant.get("name"))
                 for item in files:
                     match = item.get("name") == expected_name and item.get("url") == expected_name
-                    known_rewrite = (is_jitpack and kind != "binary" and item.get("name") == main_name and item.get("url") == main_name)
+                    known_rewrite = (is_jitpack and kind != "binary" and item.get("name") == rewritten_doc_name and item.get("url") == rewritten_doc_name)
                     if not match and known_rewrite:
-                        compatibility.append({"module": module, "issue": "JitPack documentation filename rewritten", "variant": variant.get("name"), "actual": main_name, "expected": expected_name})
+                        compatibility.append({"module": module, "issue": "JitPack documentation filename rewritten", "variant": variant.get("name"), "actual": rewritten_doc_name, "expected": expected_name})
                     else:
                         check(match, module, "metadata variant artifact name", variant.get("name"))
                     file_data = data[kind]
