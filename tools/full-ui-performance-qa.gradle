@@ -8,6 +8,7 @@ gradle.projectsEvaluated {
         source gradle.rootProject.file('tools/java/FullUiPerformanceQaLauncher.java')
         source gradle.rootProject.file('tools/java/TextInteractionPerformanceQa.java')
         source gradle.rootProject.file('tools/java/PerformanceFrameCompare.java')
+        source gradle.rootProject.file('tools/java/PerformanceAllocationRecording.java')
         classpath = desktop.sourceSets.main.runtimeClasspath
         destinationDirectory.set(output)
         options.encoding = 'UTF-8'
@@ -31,6 +32,13 @@ gradle.projectsEvaluated {
             maxHeapSize = '384m'
             jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
             def label = gradle.rootProject.findProperty('performanceLabel') ?: 'current'
+            ['performanceSamples': 'gdxui.qa.samples',
+             'performanceScenes': 'gdxui.qa.scenes',
+             'performanceAllocations': 'gdxui.qa.allocations'].each { property, setting ->
+                if (gradle.rootProject.hasProperty(property)) {
+                    systemProperty setting, gradle.rootProject.property(property).toString()
+                }
+            }
             args dimensions[0].toString(), dimensions[1].toString(),
                 gradle.rootProject.file("build/visual-qa/full-ui-performance/${label}/${dimensions[0]}x${dimensions[1]}").absolutePath
             if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'

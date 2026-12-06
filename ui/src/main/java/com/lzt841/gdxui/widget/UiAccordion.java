@@ -23,6 +23,8 @@ public final class UiAccordion extends WidgetGroup implements Layout {
     private boolean expanded;
     private float expansion;
     private Consumer<Boolean> listener;
+    private Consumer<Boolean> managedExpandedListener;
+    private Actor expansionKeyboardFocus, expansionScrollFocus;
 
     public UiAccordion(UiContext ui, String title, Actor content) { this(ui, title, content, false); }
     public UiAccordion(UiContext ui, String title, Actor content, boolean expanded) {
@@ -44,6 +46,12 @@ public final class UiAccordion extends WidgetGroup implements Layout {
     public Actor getContent() { return content; }
     public boolean isExpanded() { return expanded; }
     public UiAccordion onExpandedChanged(Consumer<Boolean> callback) { listener = callback; return this; }
+    /** A managed collection retains its observer independently of application callbacks. */
+    void managedExpandedListener(Consumer<Boolean> callback) { managedExpandedListener = callback; }
+    void notifyExpandedChanged(boolean value) { if (listener != null) listener.accept(value); }
+    void copyExpandedListenerTo(UiAccordion target) { target.listener = listener; }
+    Actor expansionKeyboardFocus() { return expansionKeyboardFocus; }
+    Actor expansionScrollFocus() { return expansionScrollFocus; }
     public UiAccordion setContent(Actor actor) {
         if (content != null) content.remove();
         content = actor;
@@ -53,6 +61,8 @@ public final class UiAccordion extends WidgetGroup implements Layout {
     }
     public UiAccordion setExpanded(boolean value) {
         if (expanded == value) return this;
+        expansionKeyboardFocus = getStage() == null ? null : getStage().getKeyboardFocus();
+        expansionScrollFocus = getStage() == null ? null : getStage().getScrollFocus();
         expanded = value;
         if (!value && content != null && getStage() != null) {
             Actor focus = getStage().getKeyboardFocus();
@@ -64,7 +74,10 @@ public final class UiAccordion extends WidgetGroup implements Layout {
         if (content != null) content.setVisible(value);
         header.icon(value ? UiIcon.CHEVRON_DOWN : UiIcon.CHEVRON_RIGHT);
         invalidateHierarchy();
-        if (listener != null) listener.accept(value);
+        try {
+            if (managedExpandedListener != null) managedExpandedListener.accept(value);
+            else notifyExpandedChanged(value);
+        } finally { expansionKeyboardFocus = null; expansionScrollFocus = null; }
         ui.requestRendering();
         return this;
     }

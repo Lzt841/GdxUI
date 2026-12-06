@@ -1,0 +1,24 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/gallery-retention-qa')
+    def compileQa = desktop.tasks.register('compileGalleryRetentionQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/GalleryRetentionQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('galleryRetentionQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('GalleryRetentionQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        maxHeapSize = '256m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+        args gradle.rootProject.file('build/visual-qa/gallery-retention').absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'GL checks for lazy gallery construction, retained edits, input sessions and stable caption caches.'
+    }
+}

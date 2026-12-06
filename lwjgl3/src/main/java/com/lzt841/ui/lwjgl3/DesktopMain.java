@@ -19,6 +19,10 @@ import com.lzt841.gdxui.widget.UiNativeResizeGrip;
 import com.lzt841.gdxui.widget.UiPanel;
 import com.lzt841.ui.Main;
 import com.badlogic.gdx.utils.Array;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /** Desktop showcase shell with a self-rendered title bar in place of OS decorations. */
 public final class DesktopMain extends Main {
@@ -30,6 +34,21 @@ public final class DesktopMain extends Main {
     private com.lzt841.gdxui.lwjgl3.UiLwjgl3WindowAdapter nativeWindow;
     private com.lzt841.gdxui.svg.UiSvgVector vectorDemo;
     private com.lzt841.gdxui.markdown.MarkdownView markdownDemo;
+    private final ThreadPoolExecutor fileReads = createFileReads();
+
+    private static ThreadPoolExecutor createFileReads() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<Runnable>(8), new ThreadFactory() {
+                private int workerCount;
+                @Override public Thread newThread(Runnable read) {
+                    Thread worker = new Thread(read, "gdxui-file-read-" + ++workerCount);
+                    worker.setDaemon(true);
+                    return worker;
+                }
+            }, new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
 
     @Override protected UiContext createContext() {
         UiContext context = super.createContext();
@@ -39,7 +58,10 @@ public final class DesktopMain extends Main {
 
     @Override protected com.lzt841.ui.demo.ComponentGallery createGallery(UiContext ui) {
         return new com.lzt841.ui.demo.ComponentGallery(ui,
-            gallery -> gallery.registerPage("SVG & Markdown", () -> documentDemo(ui)));
+            gallery -> {
+                gallery.fileReadExecutor(fileReads::execute);
+                gallery.registerPage("SVG & Markdown", () -> documentDemo(ui));
+            });
     }
 
     @Override protected void build(UiContext ui, UiStage stage) {
@@ -109,10 +131,17 @@ public final class DesktopMain extends Main {
     }
 
     @Override public void dispose() {
-        if (windowHost instanceof Disposable) ((Disposable)windowHost).dispose();
-        if (vectorDemo != null) vectorDemo.dispose();
-        if (markdownDemo != null) markdownDemo.dispose();
-        super.dispose();
+        try {
+            try {
+                if (windowHost instanceof Disposable) ((Disposable)windowHost).dispose();
+                if (vectorDemo != null) vectorDemo.dispose();
+                if (markdownDemo != null) markdownDemo.dispose();
+            } finally { super.dispose(); }
+        } finally {
+            // Main closes the gallery/picker before the workers are asked to stop.
+            // Never wait for a slow or uninterruptible file-system call on the GL thread.
+            fileReads.shutdownNow();
+        }
     }
 
     private Table documentDemo(UiContext ui) {

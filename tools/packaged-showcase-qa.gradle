@@ -1,0 +1,37 @@
+// Resolve every application class and resource from the distributable JAR.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def packagedJar = desktop.tasks.named('jar').flatMap { it.archiveFile }
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/packaged-showcase-qa')
+    def emptyWorkdir = gradle.rootProject.layout.buildDirectory.dir('packaged-showcase-workdir')
+    def compileQa = desktop.tasks.register('compilePackagedShowcaseQa', JavaCompile) {
+        dependsOn desktop.tasks.named('jar')
+        source gradle.rootProject.files('tools/java/PackagedShowcaseQaLauncher.java',
+            'tools/java/ComponentExpansionQaLauncher.java')
+        classpath = desktop.files(packagedJar)
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def configurePackaged = { task ->
+        task.dependsOn compileQa
+        task.classpath = desktop.files(output, packagedJar)
+        task.workingDir = emptyWorkdir.get().asFile
+        task.doFirst { emptyWorkdir.get().asFile.mkdirs() }
+        task.maxHeapSize = '384m'
+        task.jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+        if (System.properties['os.name'].toLowerCase().contains('mac')) task.jvmArgs '-XstartOnFirstThread'
+        task.group = 'verification'
+    }
+    desktop.tasks.register('packagedShowcaseQa', JavaExec) {
+        configurePackaged(delegate)
+        mainClass.set('PackagedShowcaseQaLauncher')
+        args gradle.rootProject.file('build/visual-qa/packaged-showcase').absolutePath
+    }
+    desktop.tasks.register('packagedComponentExpansionQa', JavaExec) {
+        configurePackaged(delegate)
+        mainClass.set('ComponentExpansionQaLauncher')
+        args '320', '640', gradle.rootProject.file('build/visual-qa/packaged-components/320x640').absolutePath
+        mustRunAfter desktop.tasks.named('packagedShowcaseQa')
+    }
+}

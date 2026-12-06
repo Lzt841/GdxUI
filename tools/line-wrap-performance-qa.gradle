@@ -1,0 +1,32 @@
+// Measures uncached wrapping with real font metrics, preserving serialized
+// line results for a saved-class baseline comparison. Timing excludes settling,
+// corpus validation, report encoding and captures.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/line-wrap-performance-qa')
+    def compileQa = desktop.tasks.register('compileLineWrapPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/LineWrapPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('lineWrapPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        if (gradle.rootProject.hasProperty('lineWrapBaseline'))
+            classpath = desktop.files(gradle.rootProject.file(gradle.rootProject.property('lineWrapBaseline'))) + classpath
+        mainClass.set('LineWrapPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        maxHeapSize = '384m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+        def label = gradle.rootProject.findProperty('lineWrapLabel') ?: 'current'
+        if (gradle.rootProject.hasProperty('lineWrapSamples'))
+            systemProperty 'gdxui.wrap.samples', gradle.rootProject.property('lineWrapSamples').toString()
+        args gradle.rootProject.file("build/visual-qa/line-wrap-performance/${label}").absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Uncached Unicode paragraph wrapping: time, Java allocation and exact line results.'
+    }
+}

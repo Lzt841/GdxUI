@@ -90,10 +90,10 @@ public class ChartView extends Widget {
     public ChartView(UiContext ui) {
         if (ui == null) throw new IllegalArgumentException("ui cannot be null");
         this.ui = ui;
-        labelMeasure = text -> ui.fonts().width(text, 9);
-        legendMeasure = text -> ui.fonts().width(text, 10);
-        titleMeasure = text -> ui.fonts().mediumWidth(text, 14);
-        tooltipHeadingMeasure = text -> ui.fonts().mediumWidth(text, 10);
+        labelMeasure = text -> ui.fonts().width(null, text, 9);
+        legendMeasure = text -> ui.fonts().width(null, text, 10);
+        titleMeasure = text -> ui.fonts().mediumWidth(null, text, 14);
+        tooltipHeadingMeasure = text -> ui.fonts().mediumWidth(null, text, 10);
         axisLabels = new ChartAxisLabels(labelMeasure, ChartView::compact, this::category);
         setTouchable(Touchable.enabled);
         setSize(getPrefWidth(), getPrefHeight());
@@ -509,18 +509,23 @@ public class ChartView extends Widget {
     private void drawScatter(Batch batch, float alpha, float x, float y, float width, float height,
                              ChartMath.Range range, int count) {
         ChartMath.Range xRange = animatedXRange == null ? ChartMath.dimensionRange(series, 0, false, 4) : animatedXRange;
-        int ticks = Math.min(5, Math.max(1, (int)(width / 68) + 1));
+        // compact()/fitText() use only these characters. Unrelated CJK or emoji
+        // delivery must not restart the numeric-axis formatter on stable frames.
+        long textContext = ui.fonts().textGeneration("-.0123456789Mk–…") * 31
+            + ui.localization().getLocale().hashCode();
+        axisLabels.horizontalNumbers(xRange, width, textContext);
+        int ticks = axisLabels.horizontalNumberCount();
         for (int i = 0; i < ticks; i++) {
             float ratio = ticks == 1 ? .5f : i / (float)(ticks - 1);
-            float value = ChartAnimation.interpolate(xRange.min, xRange.max, ratio);
             float interval = ticks == 1 ? width : width / (ticks - 1);
             float slotStart = i == 0 ? 0 : ratio * width - interval * .5f;
             float slotEnd = i == ticks - 1 ? width : ratio * width + interval * .5f;
-            String label = fitText(compact(value), Math.max(0, slotEnd - slotStart - 6), labelMeasure);
+            String label = axisLabels.horizontalNumberLabel(i);
+            float labelWidth = axisLabels.horizontalNumberWidth(i);
             float px = getX() + x + ratio * width;
             ui.fonts().draw(batch, label,
-                getX() + x + boundedStart(px - getX() - x - ui.fonts().width(label, 9) * .5f,
-                    ui.fonts().width(label, 9), slotStart + 3, Math.max(0, slotEnd - slotStart - 6)),
+                getX() + x + boundedStart(px - getX() - x - labelWidth * .5f,
+                    labelWidth, slotStart + 3, Math.max(0, slotEnd - slotStart - 6)),
                 getY() + y - 4, 9, ui.theme().muted, alpha);
         }
         for (int s=0;s<renderSeries.size;s++) {
@@ -633,9 +638,9 @@ public class ChartView extends Widget {
             drawSector(batch,cx,cy,radius,radius*.72f,180,180-180*ratio,color(0,item),alpha);
             drawSector(batch,cx,cy,radius,radius*.72f,180-180*ratio,0,ui.theme().border,alpha*.75f);
             String label=compact(value);
-            float lw=ui.fonts().mediumWidth(label,20);
+            float lw=ui.fonts().mediumWidth(null, label,20);
             ui.fonts().drawMedium(batch,label,cx-lw*.5f,cy+5,20,ui.theme().text,alpha);
-            ui.fonts().draw(batch,compact(min)+" - "+compact(max),cx-ui.fonts().width(compact(min)+" - "+compact(max),9)*.5f,cy-radius*.2f,9,ui.theme().muted,alpha);
+            ui.fonts().draw(batch,compact(min)+" - "+compact(max),cx-ui.fonts().width(null, compact(min)+" - "+compact(max),9)*.5f,cy-radius*.2f,9,ui.theme().muted,alpha);
             updateHover(pointerX, pointerY); return;
         }
         double total = ChartMath.positiveTotalDouble(item);
@@ -650,7 +655,7 @@ public class ChartView extends Widget {
                 float middle=(angle-sweep*.5f)*MathUtils.degreesToRadians;
                 float tx=cx+MathUtils.cos(middle)*radius*.72f,ty=cy+MathUtils.sin(middle)*radius*.72f;
                 String label=trim((float)(value / total * 100d)) + "%";
-                ui.fonts().draw(batch,label,tx-ui.fonts().width(label,9)*.5f,ty+3,9,Color.WHITE,alpha);
+                ui.fonts().draw(batch,label,tx-ui.fonts().width(null, label,9)*.5f,ty+3,9,Color.WHITE,alpha);
             }
             angle-=sweep;
         }
@@ -697,7 +702,7 @@ public class ChartView extends Widget {
                 if(ring==4) {
                     ui.renderer().line(batch,cx,cy,cx+MathUtils.cos(a)*r,cy+MathUtils.sin(a)*r,1,ui.theme().border,alpha);
                     String label=fitText(category(i), Math.max(0, Math.min(90, width * .34f)), labelMeasure);
-                    float lw = ui.fonts().width(label, 9);
+                    float lw = ui.fonts().width(null, label, 9);
                     float lx = boundedStart(cx + MathUtils.cos(a) * (r + 13) - lw * .5f, lw, getX() + 8, getWidth() - 16);
                     float ly = boundedStart(cy + MathUtils.sin(a) * (r + 13) + 3 - 9, 9, getY() + y, height) + 9;
                     ui.fonts().draw(batch,label,lx,ly,9,ui.theme().muted,alpha);
@@ -753,7 +758,7 @@ public class ChartView extends Widget {
             // right-side gutter instead of reducing it to an unreadable stub.
             float labelWidthLimit = funnelLabelWidth(upper, lower, Math.max(0, top - bottom), 10, 8);
             String fullLabel = category(i) + "  " + compact(value);
-            float textWidth = ui.fonts().mediumWidth(fullLabel, 10);
+            float textWidth = ui.fonts().mediumWidth(null, fullLabel, 10);
             float baseline = (bottom + top) * .5f + 5;
             if (top - bottom >= 12 && textWidth <= labelWidthLimit) {
                 ui.fonts().drawMedium(batch, fullLabel, mid - textWidth * .5f, baseline, 10, Color.WHITE, alpha);
@@ -795,7 +800,7 @@ public class ChartView extends Widget {
             int column = ticks[tick];
             LabelSlot slot = categoryLabelSlot(ticks, tick, cols, width, 6);
             String label = fitText(category(column), slot.width, labelMeasure);
-            float lw = ui.fonts().width(label, 9);
+            float lw = ui.fonts().width(null, label, 9);
             float lx = boundedStart((column + .5f) * cw - lw * .5f, lw, slot.start, slot.width);
             ui.fonts().draw(batch,label,getX()+x+lx,getY()+y-4,9,ui.theme().muted,alpha);
         }
@@ -804,7 +809,7 @@ public class ChartView extends Widget {
             int row = rowIndex;
             String raw = row < rowCategories.length ? rowCategories[row] : Integer.toString(row + 1);
             String label = fitText(raw, Math.max(0, x - 16), labelMeasure);
-            if (ch >= 12) ui.fonts().draw(batch,label,getX()+x-ui.fonts().width(label,9)-8,
+            if (ch >= 12) ui.fonts().draw(batch,label,getX()+x-ui.fonts().width(null, label,9)-8,
                 getY()+y+(row+.5f)*ch+3,9,ui.theme().muted,alpha);
         }
         for (int i = 0; i < item.size(); i++) if (item.dimensions(i) >= 3
@@ -820,7 +825,7 @@ public class ChartView extends Widget {
             if (valuesVisible && cw > 28 && ch > 20) {
                 String label = fitText(compact(item.value(i,2)), Math.max(0, cw - 8), legendMeasure);
                 Color textColor = c.r*.299f+c.g*.587f+c.b*.114f > .62f ? ui.theme().text : Color.WHITE;
-                ui.fonts().draw(batch,label,bx+(cw-2-ui.fonts().width(label,10))*.5f,by+ch*.5f+3,10,textColor,alpha);
+                ui.fonts().draw(batch,label,bx+(cw-2-ui.fonts().width(null, label,10))*.5f,by+ch*.5f+3,10,textColor,alpha);
             }
         }
         updateHeatmapHover(pointerX, pointerY);
@@ -867,7 +872,7 @@ public class ChartView extends Widget {
             ChartSeries item = slices ? sliceSeries : series.get(i);
             String name = slices ? category(i) : item.getName().isEmpty() ? ui.tr("chart.series", i + 1) : item.getName();
             name = fitText(name, Math.max(0, width - 58), legendMeasure);
-            float itemWidth = 30 + ui.fonts().width(name, 10);
+            float itemWidth = 30 + ui.fonts().width(null, name, 10);
             if (cursorX > 14 && cursorX + itemWidth > width - 14) { row++; cursorX = 14; }
             if (row >= rowLimit) {
                 // A huge legend must not consume the plot or draw through its
@@ -926,7 +931,7 @@ public class ChartView extends Widget {
         if(value==null||value.isEmpty())value=category;
         float availableWidth = Math.max(0, getWidth() - 16);
         if (availableWidth < 32 || getHeight() < 42) return;
-        float naturalWidth = Math.max(ui.fonts().mediumWidth(category,10),ui.fonts().width(value,10)) + 20;
+        float naturalWidth = Math.max(ui.fonts().mediumWidth(null, category,10),ui.fonts().width(null, value,10)) + 20;
         float w = Math.min(availableWidth, Math.max(90, Math.min(300, naturalWidth)));
         int lineLimit = Math.max(2, (int)((getHeight() - 30) / 13));
         String[] heading = wrapText(category, w - 20, Math.min(2, lineLimit - 1), tooltipHeadingMeasure);

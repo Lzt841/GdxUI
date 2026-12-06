@@ -161,7 +161,7 @@ public final class UiLwjgl3WindowHost implements UiWindowHost, Disposable {
 
         @Override public void render() {
             if (nativeWindow != null) nativeWindow.rememberWindowedSize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
-            ui.fonts().update();
+            ui.updateFonts();
             ScreenUtils.clear(ui.theme().background);
             stage.act(Math.min(Gdx.graphics.getDeltaTime(), 1f / 15f));
             stage.draw();

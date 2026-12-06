@@ -1,0 +1,36 @@
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/component-expansion-qa')
+    def compileQa = desktop.tasks.register('compileComponentExpansionQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/ComponentExpansionQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def fixtures = []
+    [[900, 800], [390, 844], [320, 640]].each { size ->
+        def task = desktop.tasks.register("componentExpansionQa${size[0]}", JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('ComponentExpansionQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            maxHeapSize = '256m'
+            jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+            args size[0].toString(), size[1].toString(),
+                gradle.rootProject.file("build/visual-qa/component-expansion/${size[0]}x${size[1]}").absolutePath
+            if (gradle.rootProject.hasProperty('expansionQaFilter'))
+                systemProperty 'gdxui.expansion.filter', gradle.rootProject.property('expansionQaFilter').toString()
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+        if (!fixtures.isEmpty()) { def previous = fixtures.last(); task.configure { mustRunAfter previous } }
+        fixtures.add(task)
+    }
+    desktop.tasks.register('componentExpansionQa') {
+        dependsOn fixtures
+        group = 'verification'
+        description = 'GL, layout caching and Stage input checks for the additional components and layouts.'
+    }
+}

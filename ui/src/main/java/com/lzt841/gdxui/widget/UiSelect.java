@@ -92,7 +92,7 @@ public class UiSelect extends UiControl {
         long generation = ui.fonts().generation();
         if (preferredWidthGeneration != generation) {
             float width = 160;
-            for (String item : items) width = Math.max(width, ui.fonts().width(item, UiTokens.FONT_BODY) + 48);
+            for (String item : items) width = Math.max(width, ui.fonts().width(this, item, UiTokens.FONT_BODY) + 48);
             preferredWidth = width; preferredWidthGeneration = generation; preferredWidthBuildCount++;
         }
         return preferredWidth;

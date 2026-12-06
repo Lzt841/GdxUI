@@ -362,6 +362,12 @@ public class UiScrollPane extends WidgetGroup implements UiScrollTarget {
     public void setupFadeScrollBars(float fadeAlphaSeconds, float fadeDelaySeconds) { }
     public void setScrollBarTouch(boolean value) { scrollBarTouch = value; }
     public void setSmoothScrolling(boolean value) { smoothScrolling = value; if (!value) updateVisualScroll(); }
+    /**
+     * Keeps this pane's drawing transform enabled. Viewport clipping applies the
+     * pane matrix, and child drawing, inherited culling and descendant matrices
+     * must use that same coordinate system even when callers request false.
+     */
+    @Override public void setTransform(boolean transform) { super.setTransform(true); }
     public void setScrollbarsOnTop(boolean value) { scrollbarsOnTop = value; }
     public boolean getVariableSizeKnobs() { return variableSizeKnobs; }
     public void setVariableSizeKnobs(boolean value) { variableSizeKnobs = value; invalidate(); }

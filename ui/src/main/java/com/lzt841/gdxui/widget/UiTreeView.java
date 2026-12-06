@@ -27,6 +27,7 @@ import java.util.function.Consumer;
  * A virtualized, keyboard accessible tree for navigation and file browsing.
  * Build ordinary nodes with {@code new Node("src", UiIcon.FOLDER).add("Main.java")}
  * or use {@link #fileTree(FileHandle, int)} for a lazily expanded directory tree.
+ * Use {@link #update(Runnable)} when adding many nodes to an attached tree to rebuild rows once.
  */
 public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTarget {
     public enum InteractionMode { AUTO, MOUSE, TOUCH }
@@ -48,8 +49,12 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
     private float holdTime;
     private InteractionMode interactionMode = InteractionMode.AUTO;
     private long measuredFontGeneration = Long.MIN_VALUE;
+    private boolean widthDirty = true;
+    private long preferredWidthBuildCount;
     private Consumer<Node> selection;
     private BiConsumer<Node, Vector2> contextMenu;
+    private CachedLabel[] clippedLabels = new CachedLabel[0];
+    private int updateDepth;
 
     /** A mutable branch or leaf. Children are loaded on first expansion for file nodes. */
     public static final class Node {
@@ -81,11 +86,15 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
         public boolean isExpanded() { return expanded; }
         public void setExpanded(boolean expanded) {
             if (expanded && !isBranch()) return;
-            if (expanded && !loaded) ensureLoaded();
-            if (expanded && !isBranch()) return;
-            if (this.expanded == expanded) return;
-            this.expanded = expanded;
-            if (owner != null) owner.structureChanged();
+            UiTreeView tree = owner;
+            if (tree != null) tree.beginUpdate();
+            try {
+                if (expanded && !loaded) ensureLoaded();
+                if (expanded && !isBranch()) return;
+                if (this.expanded == expanded) return;
+                this.expanded = expanded;
+                if (owner != null) owner.structureChanged();
+            } finally { if (tree != null) tree.endUpdate(); }
         }
         public Node add(Node child) {
             if (child == null) throw new IllegalArgumentException("Child cannot be null");
@@ -118,8 +127,13 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
             if (loaded) return;
             loaded = true;
             Runnable load = loader; loader = null;
-            if (load != null) load.run();
-            branch = !children.isEmpty();
+            UiTreeView tree = owner;
+            if (tree != null) tree.beginUpdate();
+            try { if (load != null) load.run(); }
+            finally {
+                branch = !children.isEmpty();
+                if (tree != null) { tree.structureChanged(); tree.endUpdate(); }
+            }
         }
         private void setLoader(Runnable loader) { this.loader = loader; loaded = false; branch = loader != null; }
     }
@@ -278,6 +292,22 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
         structureChanged(); return this;
     }
     public List<Node> getRoots() { return Collections.unmodifiableList(roots); }
+    /** Defers row rebuilding until the matching outermost {@link #endUpdate()}. Calls may be nested. */
+    public void beginUpdate() { updateDepth++; }
+    /** Commits accumulated structural changes. Pair with {@code beginUpdate()} in a {@code finally} block. */
+    public void endUpdate() {
+        if (updateDepth == 0) throw new IllegalStateException("No tree update is active");
+        updateDepth--;
+        if (updateDepth == 0 && structureDirty) structureChanged();
+    }
+    /** Runs a group of mutations with one row rebuild, including when the mutation callback throws. */
+    public UiTreeView update(Runnable changes) {
+        if (changes == null) throw new IllegalArgumentException("Changes are required");
+        beginUpdate();
+        try { changes.run(); }
+        finally { endUpdate(); }
+        return this;
+    }
     /** Returns the currently visible rows in screen order. */
     public List<Node> getVisibleNodes() {
         List<Node> result = new ArrayList<Node>(visibleRows.size());
@@ -297,11 +327,9 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
     public void expandAll() { expandRoots(true); }
     public void collapseAll() { expandRoots(false); }
     private void expandRoots(boolean expanded) {
-        boolean previous = rebuilding;
-        rebuilding = true;
+        beginUpdate();
         try { for (Node root : roots) { if (expanded) expand(root); else collapse(root); } }
-        finally { rebuilding = previous; }
-        structureChanged();
+        finally { endUpdate(); }
     }
     public void setScrollOffset(float pixels) {
         if (!Float.isFinite(pixels)) throw new IllegalArgumentException("Scroll offset must be finite");
@@ -334,13 +362,17 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
         consumedPointerY = 0;
     }
     @Override public float getPrefWidth() {
-        if (measuredFontGeneration != ui.fonts().generation()) {
+        if (widthDirty || measuredFontGeneration != ui.fonts().typographyGeneration()) {
             contentWidth = 0;
             for (Row row : visibleRows) measureRow(row.node, row.depth);
-            measuredFontGeneration = ui.fonts().generation();
+            measuredFontGeneration = ui.fonts().typographyGeneration();
+            widthDirty = false;
+            preferredWidthBuildCount++;
         }
         return Math.max(180, contentWidth + 30);
     }
+    @Override public void invalidate() { super.invalidate(); widthDirty = true; }
+    long preferredWidthBuildCount() { return preferredWidthBuildCount; }
     @Override public float getPrefHeight() { return 240; }
 
     private boolean contains(Node find) {
@@ -360,16 +392,23 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
         ui.requestRendering();
     }
     private void structureChanged() {
-        if (rebuilding) { structureDirty = true; return; }
+        structureDirty = true;
+        if (rebuilding || updateDepth > 0) return;
         rebuilding = true;
-        do { structureDirty = false; rebuildRows(); } while (structureDirty);
-        rebuilding = false;
-        invalidateHierarchy(); ui.requestRendering();
+        boolean complete = false;
+        try {
+            do { structureDirty = false; rebuildRows(); } while (structureDirty);
+            complete = true;
+        } finally {
+            rebuilding = false;
+            if (!complete) structureDirty = true;
+            invalidateHierarchy(); ui.requestRendering();
+        }
     }
     private void rebuildRows() {
-        visibleRows.clear(); contentWidth = 0;
+        visibleRows.clear(); widthDirty = true;
+        java.util.Arrays.fill(clippedLabels, null);
         for (Node root : roots) flatten(root, 0);
-        measuredFontGeneration = ui.fonts().generation();
         scroll = MathUtils.clamp(scroll, 0, maxScroll());
         if (selected != null && rowOf(selected) == null) {
             Node visible = selected.parent;
@@ -380,13 +419,12 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
     }
     private void flatten(Node node, int depth) {
         visibleRows.add(new Row(node, depth));
-        measureRow(node, depth);
         if (node.expanded) {
             node.ensureLoaded();
             for (Node child : node.children) flatten(child, depth + 1);
         }
     }
-    private void measureRow(Node node, int depth) { contentWidth = Math.max(contentWidth, LEFT + depth * 16 + (node.isBranch() ? 82 : 52) + ui.fonts().width(node.label, 13)); }
+    private void measureRow(Node node, int depth) { contentWidth = Math.max(contentWidth, LEFT + depth * 16 + (node.isBranch() ? 82 : 52) + ui.fonts().width(this, node.label, 13)); }
     private void expand(Node node) { if (node.isBranch()) { node.setExpanded(true); for (Node child : node.children) expand(child); } }
     private void collapse(Node node) { node.setExpanded(false); if (node.loaded) for (Node child : node.children) collapse(child); }
     private Row rowOf(Node node) { for (Row row : visibleRows) if (row.node == node) return row; return null; }
@@ -452,6 +490,26 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
         return Gdx.app != null && (Gdx.app.getType() == Application.ApplicationType.Android || Gdx.app.getType() == Application.ApplicationType.iOS);
     }
 
+    /** One prepared caption per on-screen row; scrolling replaces old node references. */
+    String fittedLabel(int index) {
+        int needed = Math.min(visibleRows.size(), Math.max(1, (int)Math.ceil(Math.max(0, getHeight()) / rowHeight()) + 1));
+        if (clippedLabels.length < needed || clippedLabels.length > Math.max(1, needed) * 2)
+            clippedLabels = new CachedLabel[needed];
+        Row row = visibleRows.get(index);
+        int slot = index % clippedLabels.length;
+        CachedLabel cached = clippedLabels[slot];
+        if (cached == null || cached.node != row.node) clippedLabels[slot] = cached = new CachedLabel(row.node);
+        float iconOffset = row.node.isBranch() ? DISCLOSURE_TARGET + 2 : 16;
+        float width = Math.max(0, getWidth() - LEFT - row.depth * 16 - iconOffset - 35);
+        return cached.fit.fit(ui, row.node.label, UiTokens.FONT_BODY, width, false);
+    }
+
+    private static final class CachedLabel {
+        final Node node;
+        final WidgetSupport.TextFit fit = new WidgetSupport.TextFit();
+        CachedLabel(Node node) { this.node = node; }
+    }
+
     @Override public void draw(Batch batch, float parentAlpha) {
         validate();
         float alpha = WidgetSupport.alpha(this, parentAlpha) * (isDisabled() ? .45f : 1);
@@ -476,7 +534,7 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
             ui.renderer().icon(batch, row.node.getIcon(), indentX + iconOffset, rowY + (rowHeight - 14) * .5f, 14,
                 row.node.getIcon() == UiIcon.FOLDER ? ui.theme().warning : ui.theme().muted, alpha);
             float labelX = indentX + iconOffset + 21;
-            String label = WidgetSupport.ellipsis(ui, row.node.label, 13, Math.max(0, x + width - labelX - 14));
+            String label = fittedLabel(i);
             ui.fonts().draw(batch, label, labelX, ui.fonts().centeredBaseline(rowY, rowHeight, UiTokens.FONT_BODY), UiTokens.FONT_BODY,
                 row.node == selected ? ui.theme().text : ui.theme().muted, alpha);
         }

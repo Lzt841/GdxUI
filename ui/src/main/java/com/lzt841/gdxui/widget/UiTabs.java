@@ -87,7 +87,7 @@ public class UiTabs extends UiControl implements UiScrollTarget {
         float width = 8;
         for (int i = 0; i < items.length; i++) {
             itemOffsets[i] = width - 4;
-            itemWidths[i] = ui.fonts().mediumWidth(items[i], UiTokens.FONT_LABEL) + 26;
+            itemWidths[i] = ui.fonts().mediumWidth(this, items[i], UiTokens.FONT_LABEL) + 26;
             width += itemWidths[i];
         }
         preferredWidth = width;

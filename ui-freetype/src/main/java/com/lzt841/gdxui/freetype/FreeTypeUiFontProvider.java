@@ -10,6 +10,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout.GlyphRun;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.IntIntMap;
+import com.badlogic.gdx.utils.IntSet;
 import com.lzt841.gdxui.UiFontProvider;
 
 import java.util.IdentityHashMap;
@@ -19,6 +20,7 @@ import java.util.Map;
 /** FreeType-backed, per-code-point glyph rasterizer for desktop and mobile GL backends. */
 public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable {
     private static final String STARTER_SYMBOLS = " ?!.,:;+-*/=()[]{}<>_#%&@'\"\\|~^$€£¥…—–•×÷←↑→↓✓●○□≤≥∞";
+    private static final String LATIN_STARTER = uniqueCharacters(FreeTypeFontGenerator.DEFAULT_CHARS + STARTER_SYMBOLS);
     private static final int MAX_TEXTURE_SIZE = 1024;
     /** Two transparent pixels protect linear filtering without wasting mipmap gutters. */
     private static final int ATLAS_PADDING = 2;
@@ -45,7 +47,7 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         parameter.packer = packer;
         parameter.size = rasterSize;
         parameter.incremental = true;
-        parameter.characters = face == Face.CJK ? "?" : FreeTypeFontGenerator.DEFAULT_CHARS + STARTER_SYMBOLS;
+        parameter.characters = starterCharacters(face);
         // Preserve more of the TTF outline at UI sizes; stronger grid fitting
         // made diagonals and rounded strokes look stair-stepped after scaling.
         configureAntialiasing(parameter);
@@ -69,6 +71,21 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         entries.put(font, entry);
         if (!primaryEntries.containsKey(face)) primaryEntries.put(face, entry);
         return font;
+    }
+
+    static String starterCharacters(Face face) { return face == Face.CJK ? "?" : LATIN_STARTER; }
+
+    private static String uniqueCharacters(String characters) {
+        // FreeType visits the original character array for its height scan,
+        // packing sort and pairwise kerning probes, even when glyphs are cached.
+        // Retain the complete starter coverage without repeating those probes.
+        IntSet seen = new IntSet(characters.length());
+        StringBuilder unique = new StringBuilder(characters.length());
+        for (int i = 0; i < characters.length(); i++) {
+            char character = characters.charAt(i);
+            if (seen.add(character)) unique.append(character);
+        }
+        return unique.toString();
     }
 
     /** Mip selection softened the small UI glyphs; sample the full-resolution atlas directly. */

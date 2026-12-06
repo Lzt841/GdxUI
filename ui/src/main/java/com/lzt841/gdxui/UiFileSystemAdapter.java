@@ -2,7 +2,13 @@ package com.lzt841.gdxui;
 
 import java.util.List;
 
-/** Platform/application file access used by {@code UiFilePicker}. */
+/**
+ * Platform/application file access used by {@code UiFilePicker}. Calls are
+ * synchronous on the UI thread unless the application explicitly configures
+ * the picker's read executor. With that opt-in, roots, list and parent are
+ * called on the supplied executor; the adapter must support that threading
+ * policy and must not access GL resources or Scene2D actors.
+ */
 public interface UiFileSystemAdapter {
     enum Kind { FILE, DIRECTORY }
 

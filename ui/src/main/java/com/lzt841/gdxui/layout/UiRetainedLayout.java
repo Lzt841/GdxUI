@@ -69,7 +69,7 @@ abstract class UiRetainedLayout extends WidgetGroup {
         else for (int i = 0; i < items.size; i++) if (items.get(i).actor != getChildren().get(i)) {
             rebuildItems(); changed = true; break;
         }
-        long generation = ui.fonts().generation();
+        long generation = ui.fonts().typographyGeneration();
         float spacing = ui.metrics().getSpacingScale(), padding = ui.metrics().getPaddingScale();
         if (generation != fontGeneration || spacing != spacingScale || padding != paddingScale) {
             fontGeneration = generation; spacingScale = spacing; paddingScale = padding; changed = true;

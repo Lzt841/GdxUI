@@ -152,7 +152,7 @@ class UiFontsPerformanceTest {
         } finally { Gdx.gl = previous; fonts.dispose(); }
     }
 
-    @Test void newlyDeliveredGlyphsInvalidateRetainedTextGeometry() {
+    @Test void unrelatedGlyphDeliveryPreservesRetainedTextGeometryAndMetrics() {
         UiFonts fonts = new UiFonts(new Provider());
         RecordingBatch recording = new RecordingBatch();
         GL20 previous = Gdx.gl;
@@ -160,10 +160,62 @@ class UiFontsPerformanceTest {
             (proxy, method, args) -> null);
         try {
             fonts.draw(recording.batch, "Text", 0, 40, 16, Color.WHITE, 1);
+            long metrics = fonts.getDynamicTextBuildCount();
+            long revision = fonts.textGeneration("Text");
             fonts.requestGlyph(0x4E2D);
             assertEquals(1, fonts.update());
             fonts.draw(recording.batch, "Text", 0, 40, 16, Color.WHITE, 1);
-            assertEquals(2, fonts.getTextGeometryBuildCount());
+            assertEquals(1, fonts.getTextGeometryBuildCount());
+            assertEquals(metrics, fonts.getDynamicTextBuildCount());
+            assertEquals(revision, fonts.textGeneration("Text"));
+        } finally { Gdx.gl = previous; fonts.dispose(); }
+    }
+
+    @Test void deliveredGlyphRefreshesOnlyCaptionsThatUseIt() {
+        UiFonts fonts = new UiFonts(new Provider());
+        RecordingBatch recording = new RecordingBatch();
+        GL20 previous = Gdx.gl;
+        Gdx.gl = (GL20) Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[] {GL20.class},
+            (proxy, method, args) -> null);
+        try {
+            fonts.maxGlyphsPerUpdate = 1;
+            fonts.draw(recording.batch, "中", 0, 40, 16, Color.WHITE, 1);
+            fonts.draw(recording.batch, "文", 0, 40, 16, Color.WHITE, 1);
+            long firstRevision = fonts.textGeneration("中"), secondRevision = fonts.textGeneration("文");
+            assertEquals(1, fonts.update());
+            assertTrue(fonts.textGeneration("中") > firstRevision);
+            assertEquals(secondRevision, fonts.textGeneration("文"));
+            fonts.draw(recording.batch, "文", 0, 40, 16, Color.WHITE, 1);
+            long builds = fonts.getTextGeometryBuildCount();
+            fonts.draw(recording.batch, "中", 0, 40, 16, Color.WHITE, 1);
+            assertEquals(builds + 1, fonts.getTextGeometryBuildCount(), "A delivered glyph replaces its fallback quad");
+            assertEquals(1, fonts.update());
+            long chineseRevision = fonts.textGeneration("中");
+            fonts.draw(recording.batch, "文", 0, 40, 16, Color.WHITE, 1);
+            builds = fonts.getTextGeometryBuildCount();
+            fonts.draw(recording.batch, "中", 0, 40, 16, Color.WHITE, 1);
+            assertEquals(builds, fonts.getTextGeometryBuildCount());
+            assertEquals(chineseRevision, fonts.textGeneration("中"));
+            assertTrue(fonts.textGeneration("文") > secondRevision);
+        } finally { Gdx.gl = previous; fonts.dispose(); }
+    }
+
+    @Test void scaleChangesEveryCaptionRevisionAndEvictedRevisionsStayCorrect() {
+        UiFonts fonts = new UiFonts(new Provider());
+        GL20 previous = Gdx.gl;
+        Gdx.gl = (GL20) Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[] {GL20.class},
+            (proxy, method, args) -> null);
+        try {
+            long initial = fonts.textGeneration("中");
+            fonts.requestGlyph('中'); fonts.update();
+            long delivered = fonts.textGeneration("中");
+            assertTrue(delivered > initial);
+            for (int i = 0; i < 600; i++) fonts.textGeneration("Caption " + i);
+            assertEquals(delivered, fonts.textGeneration("中"), "Eviction must not lose a glyph's last revision");
+            fonts.setScaleMultiplier(1.5f);
+            assertTrue(fonts.textGeneration("中") > delivered);
+            assertEquals(fonts.textGeneration("English"), fonts.typographyGeneration());
+            assertEquals(fonts.generation(), fonts.textGeneration(new String(new char[2048])));
         } finally { Gdx.gl = previous; fonts.dispose(); }
     }
 
@@ -270,7 +322,7 @@ class UiFontsPerformanceTest {
         java.lang.reflect.Field region = type.getDeclaredField("region"); region.setAccessible(true);
         region.set(entry, new TextureRegion());
         java.lang.reflect.Field entries = UiEmojiRenderer.class.getDeclaredField("entries"); entries.setAccessible(true);
-        ((com.badlogic.gdx.utils.ObjectMap<String, Object>) entries.get(renderer)).put(cluster, entry);
+        ((java.util.Map<String, Object>) entries.get(renderer)).put(cluster, entry);
     }
 
     @Test void documentSizedStringsDoNotEnterTheRetainedGeometryCache() {
@@ -302,6 +354,27 @@ class UiFontsPerformanceTest {
         } finally { Gdx.gl = previous; fonts.dispose(); }
     }
 
+    @Test void failedUploadsRetryTheWholeBatchBeforePublishingItsRevision() {
+        Provider provider = new Provider(); provider.failFlushOnce = true;
+        UiFonts fonts = new UiFonts(provider);
+        GL20 previous = Gdx.gl;
+        Gdx.gl = (GL20) Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[] {GL20.class},
+            (proxy, method, args) -> null);
+        try {
+            float fallback = fonts.width("中", 16);
+            long revision = fonts.textGeneration("中");
+            assertThrows(IllegalStateException.class, fonts::update);
+            assertEquals(1, fonts.pendingGlyphCount(), "CPU glyph presence must not retire a failed upload");
+            assertEquals(revision, fonts.textGeneration("中"));
+            assertEquals(fallback, fonts.width("中", 16));
+            assertEquals(1, fonts.update());
+            assertEquals(0, fonts.pendingGlyphCount());
+            assertTrue(fonts.textGeneration("中") > revision);
+            assertEquals(1, provider.attempts, "Retrying an upload does not rasterize the glyph twice");
+            assertNotEquals(fallback, fonts.width("中", 16));
+        } finally { Gdx.gl = previous; fonts.dispose(); }
+    }
+
     private static final class RecordingBatch {
         float[] vertices;
         final Batch batch = (Batch) Proxy.newProxyInstance(Batch.class.getClassLoader(), new Class<?>[] {Batch.class},
@@ -320,6 +393,7 @@ class UiFontsPerformanceTest {
 
     private static final class Provider implements UiFontProvider {
         boolean failGeneration;
+        boolean failFlushOnce;
         int attempts;
         @Override public BitmapFont create(Face face, int rasterSize) {
             CountingData data = new CountingData();
@@ -339,7 +413,9 @@ class UiFontsPerformanceTest {
             if (failGeneration) return false;
             addGlyph(font.getData(), codePoint); return true;
         }
-        @Override public void flush(BitmapFont font) { }
+        @Override public void flush(BitmapFont font) {
+            if (failFlushOnce) { failFlushOnce = false; throw new IllegalStateException("upload failed"); }
+        }
         @Override public void dispose(BitmapFont font) { font.dispose(); }
         private static void addGlyph(BitmapFont.BitmapFontData data, int point) {
             BitmapFont.Glyph glyph = new BitmapFont.Glyph();

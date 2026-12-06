@@ -76,7 +76,7 @@ public class UiCodeEditor extends WidgetGroup implements UiKeyboardCapture, UiSc
     public UiCodeEditor(final UiContext ui) {
         if (ui == null) throw new IllegalArgumentException("ui cannot be null");
         this.ui = ui;
-        titleMeasure = text -> ui.fonts().mediumWidth(text, 12);
+        titleMeasure = text -> ui.fonts().mediumWidth(this, text, 12);
         font = ui.fonts().createMono(13f);
         style = createStyle();
         appliedTheme = ui.theme();
@@ -712,7 +712,7 @@ public class UiCodeEditor extends WidgetGroup implements UiKeyboardCapture, UiSc
             y + FOOTER_HEIGHT, 1, theme.border, alpha);
         ui.renderer().icon(batch, UiIcon.CODE, x + 16, y + height - 31, 16, theme.accent, alpha);
         float titleWidth = Math.max(0, width - (width >= 580 ? 335 : 145));
-        String title = chromeText.title(fileName, titleWidth, ui.fonts().generation(), titleMeasure);
+        String title = chromeText.title(fileName, titleWidth, ui.fonts().textGeneration(fileName), titleMeasure);
         ui.fonts().drawMedium(batch, title, x + 40, y + height - 15, 12, theme.text, alpha);
         if (editor.isDirty() && titleWidth > 65)
             ui.renderer().roundRect(batch, x + 48 + chromeText.titleWidth(),
@@ -728,7 +728,7 @@ public class UiCodeEditor extends WidgetGroup implements UiKeyboardCapture, UiSc
         boolean matching = findVisible && !editor.getSearchText().isEmpty();
         String status = chromeText.status(languageName(), editor.isReadOnly(), matching,
             matching ? editor.getCurrentSearchMatchOrdinal() : 0, matching ? editor.getSearchMatchCount() : 0);
-        ui.fonts().draw(batch, status, x + width - 14 - ui.fonts().width(status, 10), y + 20, 10, theme.muted, alpha);
+        ui.fonts().draw(batch, status, x + width - 14 - ui.fonts().width(null, status, 10), y + 20, 10, theme.muted, alpha);
         super.draw(batch, parentAlpha);
         ui.renderer().border(batch, x, y, width, height, 9, 1, theme.border, alpha);
     }

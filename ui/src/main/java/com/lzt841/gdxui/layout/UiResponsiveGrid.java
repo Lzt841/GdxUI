@@ -45,6 +45,9 @@ public final class UiResponsiveGrid extends WidgetGroup {
             for (int col = 0; col < columns && offset + col < items.size; col++) {
                 Actor child = items.get(offset + col);
                 child.setWidth(cell);
+                // Settle nested layouts at the column width before reading wrapped
+                // height, including the first query and responsive column changes.
+                if (child instanceof Layout) ((Layout)child).validate();
                 rowHeight = Math.max(rowHeight, child instanceof Layout ? ((Layout)child).getPrefHeight() : child.getHeight());
             }
             rowHeight = Math.max(0, rowHeight);

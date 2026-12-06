@@ -9,6 +9,7 @@ import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.lzt841.gdxui.UiContext;
 import com.lzt841.gdxui.UiCaretTarget;
@@ -92,6 +93,8 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
     private float consumedPointerX, consumedPointerY, framePointerX, framePointerY;
     private boolean nativeSession;
     private long nativeSessionGeneration;
+    private Stage nativeSessionStage;
+    private UiTextInputAdapter nativeSessionAdapter;
     private TextAreaModel.Snapshot nativeSnapshot;
     private final class VisualLine {
         final int start, end, logicalLine;
@@ -609,7 +612,7 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
     private float numberWidth() {
         int count = model.getLineCount(), digits = 1;
         while (count >= 10) { count /= 10; digits++; }
-        long generation = ui.fonts().generation();
+        long generation = ui.fonts().textGeneration("0123456789");
         if (numberWidthDigits != digits || numberWidthGeneration != generation) {
             cachedNumberWidth = ui.fonts().monoAdvance(repeat('9', digits), FONT_SIZE) + 18;
             numberWidthDigits = digits; numberWidthGeneration = generation;
@@ -632,7 +635,7 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         return Math.max(0, widestVisualLine - available + 4);
     }
     private List<VisualLine> visualLines() {
-        long fontGeneration = ui.fonts().generation();
+        long fontGeneration = ui.fonts().textGeneration(model.getText());
         if (getWidth() == visualWidth && model.getText().equals(visualText)
             && fontGeneration == visualFontGeneration && !visualLines.isEmpty()) return visualLines;
         // A normal edit changes one logical line, not every line's glyph
@@ -744,26 +747,39 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         if ((nativeSession || isFocused()) && adapter != null) adapter.updateCaret(this, getCaretBounds());
     }
     private void notifyChange(TextAreaModel.Snapshot previous) {
-        if (!WidgetSupport.changed(this)) model.restore(previous);
-        else if (change != null) change.accept(model.getText());
-        visualText = null; ensureCaretVisible();
+        try {
+            if (!WidgetSupport.changed(this)) model.restore(previous);
+            else if (change != null) change.accept(model.getText());
+        } catch (RuntimeException | Error failure) {
+            model.restore(previous);
+            throw failure;
+        } finally {
+            visualText = null;
+            preferredX = Float.NaN; blinkTime = 0;
+            composingStart = composingEnd = -1;
+            ensureCaretVisible();
+        }
     }
     private void edit(BooleanSupplier action) {
         touchSelection.hideInsertion();
         composingStart = composingEnd = -1;
         TextAreaModel.Snapshot before = model.checkpoint();
         if (action.getAsBoolean()) notifyChange(before);
-        preferredX = Float.NaN; blinkTime = 0; visualText = null; ensureCaretVisible();
+        else { preferredX = Float.NaN; blinkTime = 0; ensureCaretVisible(); }
     }
     /** Opens the platform-provided text dialog, useful as a mobile IME/input fallback. */
     public void requestNativeInput() {
-        if (isDisabled() || readOnly) return;
+        if (isDisabled() || readOnly || !ascendantsVisible()
+            || ui.stage() != null && getStage() != ui.stage()) return;
         final UiTextInputAdapter adapter = ui.textInputAdapter();
+        if (nativeSession && !nativeInputTargetAvailable()) cancelNativeInput();
+        if (nativeSession && adapter != null && adapter.isOpenFor(this)) { adapter.showKeyboard(this); return; }
+        nativeSnapshot = model.checkpoint();
+        nativeSession = true;
+        nativeSessionStage = getStage();
+        nativeSessionAdapter = adapter;
+        final long sessionGeneration = ++nativeSessionGeneration;
         if (adapter != null) {
-            if (nativeSession && adapter.isOpenFor(this)) { adapter.showKeyboard(this); return; }
-            nativeSnapshot = model.checkpoint();
-            nativeSession = true;
-            final long sessionGeneration = ++nativeSessionGeneration;
             adapter.open(new UiTextInputAdapter.Session() {
                 @Override public Object getOwner() { return UiTextArea.this; }
                 @Override public Rectangle getCaretBounds() { return UiTextArea.this.getCaretBounds(); }
@@ -777,8 +793,8 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
                     composingStart = composingEnd = -1;
                     TextAreaModel.Snapshot before = model.checkpoint();
                     boolean changed = model.replaceExternal(text, selectionStart, selectionEnd);
-                    if (changed) notifyChange(before); else ui.requestRendering();
-                    visualText = null; ensureCaretVisible(); blinkTime = 0;
+                    if (changed) notifyChange(before);
+                    else { ensureCaretVisible(); blinkTime = 0; }
                 }
                 @Override public void updateComposition(String text, int selectionStart, int selectionEnd, int start, int end) {
                     update(text, selectionStart, selectionEnd);
@@ -790,12 +806,20 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
                 @Override public void submit() {
                     if (!acceptsNativeSession(sessionGeneration)) return;
                     nativeSession = false;
+                    nativeSessionGeneration++;
+                    nativeSessionStage = null;
+                    nativeSessionAdapter = null;
                     composingStart = composingEnd = -1;
-                    adapter.close(false);
+                    if (adapter.isOpenFor(UiTextArea.this)) adapter.close(false);
                     if (submit != null) submit.run();
                 }
-                @Override public void closed() { if (nativeSessionGeneration == sessionGeneration) { nativeSession = false; composingStart = composingEnd = -1; } }
-                @Override public void cancel() { if (nativeSessionGeneration == sessionGeneration) cancelNativeInput(); }
+                @Override public void closed() {
+                    if (nativeSessionGeneration == sessionGeneration) {
+                        nativeSession = false; nativeSessionGeneration++; nativeSessionStage = null; nativeSessionAdapter = null;
+                        composingStart = composingEnd = -1;
+                    }
+                }
+                @Override public void cancel() { if (acceptsNativeSession(sessionGeneration)) cancelNativeInput(); }
                 @Override public boolean isMultiline() { return true; }
                 @Override public boolean isPassword() { return false; }
                 @Override public Input.OnscreenKeyboardType getKeyboardType() { return UiTextArea.this.getKeyboardType(); }
@@ -806,22 +830,49 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
             return;
         }
         Gdx.input.getTextInput(new Input.TextInputListener() {
-            @Override public void input(final String text) { Gdx.app.postRunnable(new Runnable() { @Override public void run() { if (!isDisabled() && !readOnly) setText(text); } }); }
-            @Override public void canceled() { }
+            @Override public void input(final String text) {
+                Gdx.app.postRunnable(new Runnable() { @Override public void run() {
+                    if (!acceptsNativeSession(sessionGeneration)) return;
+                    try { setText(text); } finally { nativeSession = false; nativeSessionGeneration++; nativeSessionStage = null; nativeSessionAdapter = null; }
+                } });
+            }
+            @Override public void canceled() {
+                Gdx.app.postRunnable(new Runnable() { @Override public void run() {
+                    if (acceptsNativeSession(sessionGeneration)) cancelNativeInput();
+                } });
+            }
         }, placeholder.isEmpty() ? ui.tr("input.enterText") : placeholder, getText(), placeholder);
     }
 
     private void cancelNativeInput() {
         if (!nativeSession) return;
         nativeSession = false;
+        nativeSessionGeneration++;
+        nativeSessionStage = null;
         composingStart = composingEnd = -1;
-        UiTextInputAdapter adapter = ui.textInputAdapter();
-        if (adapter != null && adapter.supportsCancellation()) restoreNativeSnapshot();
-        if (adapter != null) adapter.close(false);
-        visualText = null; ensureCaretVisible();
+        UiTextInputAdapter adapter = nativeSessionAdapter;
+        nativeSessionAdapter = null;
+        boolean ownsAdapter = adapter != null && adapter.isOpenFor(this);
+        try {
+            if (ownsAdapter && adapter.supportsCancellation()) restoreNativeSnapshot();
+        } finally {
+            try { if (ownsAdapter) adapter.close(false); }
+            finally { visualText = null; ensureCaretVisible(); }
+        }
     }
     private boolean acceptsNativeSession(long generation) {
-        return nativeSession && nativeSessionGeneration == generation && !isDisabled() && !readOnly;
+        if (!nativeSession || nativeSessionGeneration != generation) return false;
+        if (isDisabled() || readOnly || !nativeInputTargetAvailable()) {
+            cancelNativeInput();
+            return false;
+        }
+        return true;
+    }
+    private boolean nativeInputTargetAvailable() {
+        return getStage() == nativeSessionStage && ascendantsVisible()
+            && (ui.stage() == null || getStage() == ui.stage())
+            && nativeSessionAdapter == ui.textInputAdapter()
+            && (nativeSessionAdapter == null || nativeSessionAdapter.isOpenFor(this));
     }
     private void resetPointerGesture() {
         activePointer = -1; selectionHandle = 0; longPressSelection = touchScrollGesture = false;
@@ -850,9 +901,11 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
     }
 
     @Override public void act(float delta) {
+        if (nativeSession && !nativeInputTargetAvailable()) cancelNativeInput();
         super.act(delta);
+        if (!ascendantsVisible()) return;
         if (activePointer != -1) reprojectPointer();
-        if (visualFontGeneration != ui.fonts().generation()) ensureCaretVisible();
+        if (visualFontGeneration != ui.fonts().textGeneration(model.getText())) ensureCaretVisible();
         if (isTouchPlatform() && activePointer != -1 && !longPressTriggered && TimeUtils.millis() - pointerDownAt >= 500) {
             int hit = indexAt(pointerX, pointerY);
             if (!pointerDownInsideSelection) model.selectWordAt(hit);

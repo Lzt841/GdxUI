@@ -1,0 +1,23 @@
+// CPU-only startup-phase observation. Does not measure texture upload or whole application startup.
+gradle.projectsEvaluated {
+    def ui = gradle.rootProject.project(':ui')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/emoji-index-performance')
+    def compileProbe = ui.tasks.register('compileEmojiIndexPerformanceProbe', JavaCompile) {
+        dependsOn ui.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/EmojiIndexPerformanceProbe.java')
+        classpath = ui.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    ui.tasks.register('emojiIndexPerformanceProbe', JavaExec) {
+        dependsOn compileProbe
+        classpath = ui.files(output) + ui.sourceSets.main.runtimeClasspath
+        mainClass.set('com.lzt841.gdxui.EmojiIndexPerformanceProbe')
+        maxHeapSize = '192m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+        args gradle.rootProject.file('build/performance/emoji-index/performance.tsv').absolutePath
+        group = 'verification'
+        description = 'Compare shared/per-row regex atlas parsing on all 4,025 packaged keys; report time and allocation.'
+    }
+}

@@ -79,23 +79,23 @@ public class UiLabel extends Widget {
         float width = getWidth() > 0 ? getWidth() : 280;
         if (text.equals(cachedText) && cachedWidth == width && cachedSize == fontSize
             && cachedMedium == medium && cachedWrap == wrap
-            && cachedFontGeneration == ui.fonts().generation()) return cachedLines;
-        String[] broken = wrap ? UiLineBreaker.wrap(ui, text, fontSize, width, medium)
+            && cachedFontGeneration == ui.fonts().textGeneration(text)) return cachedLines;
+        String[] broken = wrap ? UiLineBreaker.wrap(ui, text, fontSize, width, medium, this)
             : text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
         cachedText = text; cachedWidth = width; cachedSize = fontSize;
         cachedMedium = medium; cachedWrap = wrap;
-        cachedFontGeneration = ui.fonts().generation();
+        cachedFontGeneration = ui.fonts().textGeneration(text);
         cachedLines = broken; return cachedLines;
     }
     @Override public float getPrefWidth() {
         syncLocalization();
         if (wrap) return 280;
-        long generation = ui.fonts().generation();
+        long generation = ui.fonts().textGeneration(text);
         if (text.equals(preferredWidthText) && preferredWidthSize == fontSize
             && preferredWidthMedium == medium && preferredWidthGeneration == generation) return preferredWidth;
         float width = 0;
         for (String line : lines()) width = Math.max(width, medium
-            ? ui.fonts().mediumWidth(line, fontSize) : ui.fonts().width(line, fontSize));
+            ? ui.fonts().mediumWidth(this, line, fontSize) : ui.fonts().width(this, line, fontSize));
         preferredWidthText = text; preferredWidthSize = fontSize; preferredWidthMedium = medium;
         preferredWidthGeneration = generation; preferredWidth = width;
         return width;
@@ -111,7 +111,7 @@ public class UiLabel extends Widget {
     @Override public void act(float delta) { syncLocalization(); super.act(delta); }
     private String[] visibleLines() {
         String[] source = lines();
-        long generation = ui.fonts().generation();
+        long generation = ui.fonts().textGeneration(text);
         if (paintSource == source && paintWidth == getWidth() && paintGeneration == generation
             && paintMedium == medium) return paintLines;
         paintLines = new String[source.length];

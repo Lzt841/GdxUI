@@ -10,6 +10,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.lzt841.gdxui.UiContext;
 import com.lzt841.gdxui.UiCaretTarget;
@@ -69,6 +70,8 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
     private boolean dragByWord;
     private boolean nativeSession;
     private long nativeSessionGeneration;
+    private Stage nativeSessionStage;
+    private UiTextInputAdapter nativeSessionAdapter;
     private TextEditModel.Snapshot nativeSnapshot;
     private Consumer<String> change;
     private BiConsumer<Vector2, Integer> contextMenu;
@@ -398,8 +401,14 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
         }
     }
     private void notifyChange(TextEditModel.Snapshot previous) {
-        if (!WidgetSupport.changed(this)) model.restore(previous);
-        else if (change != null) change.accept(getText());
+        try {
+            if (!WidgetSupport.changed(this)) model.restore(previous);
+            else if (change != null) change.accept(getText());
+        } catch (RuntimeException | Error failure) {
+            model.restore(previous);
+            ensureCaretVisible(); ui.requestRendering();
+            throw failure;
+        }
         ui.requestRendering();
     }
     private void edit(BooleanSupplier action) {
@@ -420,7 +429,7 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
     }
     private void ensureMeasuredText() {
         String text = getText();
-        long fontGeneration = ui.fonts().generation();
+        long fontGeneration = ui.fonts().textGeneration(text);
         boolean masked = password && !passwordVisible;
         if (text.equals(measuredText) && masked == measuredPassword && fontGeneration == measuredFontGeneration) return;
         measuredText = text; measuredPassword = masked; measuredFontGeneration = fontGeneration;
@@ -514,13 +523,17 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
     }
     /** Opens the backend's text dialog. This is also a practical desktop IME fallback. */
     public void requestNativeInput() {
-        if (isDisabled() || readOnly) return;
+        if (isDisabled() || readOnly || !ascendantsVisible()
+            || ui.stage() != null && getStage() != ui.stage()) return;
         final UiTextInputAdapter adapter = ui.textInputAdapter();
+        if (nativeSession && !nativeInputTargetAvailable()) cancelNativeInput();
+        if (nativeSession && adapter != null && adapter.isOpenFor(this)) { adapter.showKeyboard(this); return; }
+        nativeSnapshot = model.checkpoint();
+        nativeSession = true;
+        nativeSessionStage = getStage();
+        nativeSessionAdapter = adapter;
+        final long sessionGeneration = ++nativeSessionGeneration;
         if (adapter != null) {
-            if (nativeSession && adapter.isOpenFor(this)) { adapter.showKeyboard(this); return; }
-            nativeSnapshot = model.checkpoint();
-            nativeSession = true;
-            final long sessionGeneration = ++nativeSessionGeneration;
             adapter.open(new UiTextInputAdapter.Session() {
                 @Override public Object getOwner() { return UiTextField.this; }
                 @Override public Rectangle getCaretBounds() { return UiTextField.this.getCaretBounds(); }
@@ -551,12 +564,20 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
                 @Override public void submit() {
                     if (!acceptsNativeSession(sessionGeneration)) return;
                     nativeSession = false;
+                    nativeSessionGeneration++;
+                    nativeSessionStage = null;
+                    nativeSessionAdapter = null;
                     composingStart = composingEnd = -1;
-                    adapter.close(false);
+                    if (adapter.isOpenFor(UiTextField.this)) adapter.close(false);
                     if (submit != null) submit.run();
                 }
-                @Override public void closed() { if (nativeSessionGeneration == sessionGeneration) { nativeSession = false; composingStart = composingEnd = -1; } }
-                @Override public void cancel() { if (nativeSessionGeneration == sessionGeneration) cancelNativeInput(); }
+                @Override public void closed() {
+                    if (nativeSessionGeneration == sessionGeneration) {
+                        nativeSession = false; nativeSessionGeneration++; nativeSessionStage = null; nativeSessionAdapter = null;
+                        composingStart = composingEnd = -1;
+                    }
+                }
+                @Override public void cancel() { if (acceptsNativeSession(sessionGeneration)) cancelNativeInput(); }
                 @Override public boolean isMultiline() { return false; }
                 @Override public boolean isPassword() { return password; }
                 @Override public boolean isPasswordVisible() { return passwordVisible; }
@@ -568,21 +589,48 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
             return;
         }
         Gdx.input.getTextInput(new Input.TextInputListener() {
-            @Override public void input(final String text) { Gdx.app.postRunnable(new Runnable() { @Override public void run() { if (!isDisabled() && !readOnly) setText(text); } }); }
-            @Override public void canceled() { }
+            @Override public void input(final String text) {
+                Gdx.app.postRunnable(new Runnable() { @Override public void run() {
+                    if (!acceptsNativeSession(sessionGeneration)) return;
+                    try { setText(text); } finally { nativeSession = false; nativeSessionGeneration++; nativeSessionStage = null; nativeSessionAdapter = null; }
+                } });
+            }
+            @Override public void canceled() {
+                Gdx.app.postRunnable(new Runnable() { @Override public void run() {
+                    if (acceptsNativeSession(sessionGeneration)) cancelNativeInput();
+                } });
+            }
         }, placeholder.isEmpty() ? ui.tr("input.enterText") : placeholder, getText(), placeholder);
     }
     private void cancelNativeInput() {
         if (!nativeSession) return;
         nativeSession = false;
+        nativeSessionGeneration++;
+        nativeSessionStage = null;
         composingStart = composingEnd = -1;
-        UiTextInputAdapter adapter = ui.textInputAdapter();
-        if (adapter != null && adapter.supportsCancellation()) restoreNativeSnapshot();
-        if (adapter != null) adapter.close(false);
-        ensureCaretVisible();
+        UiTextInputAdapter adapter = nativeSessionAdapter;
+        nativeSessionAdapter = null;
+        boolean ownsAdapter = adapter != null && adapter.isOpenFor(this);
+        try {
+            if (ownsAdapter && adapter.supportsCancellation()) restoreNativeSnapshot();
+        } finally {
+            try { if (ownsAdapter) adapter.close(false); }
+            finally { ensureCaretVisible(); }
+        }
     }
     private boolean acceptsNativeSession(long generation) {
-        return nativeSession && nativeSessionGeneration == generation && !isDisabled() && !readOnly;
+        if (!nativeSession || nativeSessionGeneration != generation) return false;
+        if (isDisabled() || readOnly || !nativeInputTargetAvailable()) {
+            cancelNativeInput();
+            return false;
+        }
+        return true;
+    }
+    private boolean nativeInputTargetAvailable() {
+        return getStage() == nativeSessionStage && ascendantsVisible()
+            && (ui.stage() == null || getStage() == ui.stage())
+            && nativeSessionAdapter == ui.textInputAdapter()
+            && (nativeSessionAdapter == null || nativeSessionAdapter.isOpenFor(this));
     }
     private void resetPointerGesture() {
         activePointer = -1; selectionHandle = 0; dragByWord = longPressSelection = false;
@@ -618,7 +666,9 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
     @Override public float getPrefWidth() { return 220; }
     @Override public float getPrefHeight() { return Math.max(36, fontSize * ui.fonts().getScaleMultiplier() + 18); }
     @Override public void act(float delta) {
+        if (nativeSession && !nativeInputTargetAvailable()) cancelNativeInput();
         super.act(delta);
+        if (!ascendantsVisible()) return;
         if (activePointer != -1) reprojectPointer();
         if (isTouchPlatform() && activePointer != -1 && !longPressTriggered && TimeUtils.millis() - pointerDownAt >= 500) {
             int hit = indexAt(pointerX);

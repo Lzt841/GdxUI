@@ -759,8 +759,8 @@ public final class MarkdownView extends WidgetGroup implements Disposable {
             Float cached = cache.get(text);
             if (cached != null) return cached;
             String rendered = text.indexOf('\t') < 0 ? text : text.replace("\t", "    ");
-            float measured = mono(span, forceMono) ? ui.fonts().monoAdvance(rendered, size) :
-                span.bold ? ui.fonts().mediumAdvance(rendered, size) : ui.fonts().advance(rendered, size);
+            float measured = mono(span, forceMono) ? ui.fonts().monoAdvance(MarkdownView.this, rendered, size) :
+                span.bold ? ui.fonts().mediumAdvance(MarkdownView.this, rendered, size) : ui.fonts().advance(MarkdownView.this, rendered, size);
             if (cache.size < 4096) cache.put(text, measured);
             return measured;
         }

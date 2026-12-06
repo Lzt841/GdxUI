@@ -1,0 +1,27 @@
+// Independent old/new FreeType starter comparison in real GL, with alternating order.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/freetype-starter-performance')
+    def compileQa = desktop.tasks.register('compileFreeTypeStarterPerformanceProbe', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/FreeTypeStarterPerformanceProbe.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('freeTypeStarterPerformanceProbe', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('com.lzt841.gdxui.freetype.FreeTypeStarterPerformanceProbe')
+        workingDir = gradle.rootProject.file('assets')
+        maxHeapSize = '384m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+        def label = gradle.rootProject.findProperty('starterLabel') ?: 'current'
+        if (gradle.rootProject.hasProperty('starterPairs')) systemProperty 'gdxui.starter.pairs', gradle.rootProject.property('starterPairs').toString()
+        args gradle.rootProject.file("build/visual-qa/freetype-starter-performance/${label}").absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Alternating old/new FreeType startup generation, full metrics/kerning and native-rendered pixel equivalence.'
+    }
+}

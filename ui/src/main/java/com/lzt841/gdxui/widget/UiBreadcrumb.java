@@ -168,7 +168,7 @@ public class UiBreadcrumb extends UiControl {
         return width;
     }
 
-    private float textWidth(String text) { return ui.fonts().mediumWidth(text, UiTokens.FONT_LABEL) + 8; }
+    private float textWidth(String text) { return ui.fonts().mediumWidth(this, text, UiTokens.FONT_LABEL) + 8; }
 
     private void ensureItemLayout() {
         if (items != null && (cachedLayoutWidth != getWidth() || cachedFontGeneration != ui.fonts().generation())) layoutItems(getWidth());

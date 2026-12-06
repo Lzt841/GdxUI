@@ -26,7 +26,7 @@ import java.util.Locale;
  * Timings exclude PNG encoding, include the same GL calls in both versions, and
  * are observations on this host, never claims about physical mobile devices. */
 public final class FullUiPerformanceQaLauncher extends ApplicationAdapter {
-    private static final int WARMUP = 80, SAMPLES = 240;
+    private static final int WARMUP = 80, SAMPLES = Math.max(1, Integer.getInteger("gdxui.qa.samples", 240));
     private final int width, height;
     private final FileHandle output;
     private final StringBuilder report = new StringBuilder(
@@ -60,6 +60,8 @@ public final class FullUiPerformanceQaLauncher extends ApplicationAdapter {
             for (boolean dark : new boolean[]{false, true}) {
                 ui.setTheme(dark ? UiTheme.dark() : UiTheme.light());
                 for (String scene : new String[]{"text-controls", "table", "tabs", "charts", "editor", "gallery"}) {
+                    String selected = System.getProperty("gdxui.qa.scenes");
+                    if (selected != null && !Arrays.asList(selected.split(",")).contains(scene)) continue;
                     run(scene, dark);
                 }
             }
@@ -93,24 +95,29 @@ public final class FullUiPerformanceQaLauncher extends ApplicationAdapter {
             generation = ui.fonts().generation();
         }
         long[] actTimes = new long[SAMPLES], drawTimes = new long[SAMPLES], frameTimes = new long[SAMPLES];
+        PerformanceAllocationRecording recording = PerformanceAllocationRecording.start(
+            output.child((dark ? "dark-" : "light-") + name + ".jfr").file().toPath());
         Gdx.gl.glFinish(); long allocatedBefore = allocations();
-        for (int frame = 0; frame < SAMPLES; frame++) {
-            // Alternate nearby positions without forcing full layout or making
-            // screenshots depend on sample count. Exercise scrolling separately
-            // from the stable retained-text scenes.
-            if (scroll != null && "table".equals(name)) {
-                scroll.setScrollY(frame % 2 == 0 ? 0 : 2); scroll.updateVisualScroll();
+        long allocated;
+        try {
+            for (int frame = 0; frame < SAMPLES; frame++) {
+                // Alternate nearby positions without forcing full layout or making
+                // screenshots depend on sample count. Exercise scrolling separately
+                // from the stable retained-text scenes.
+                if (scroll != null && "table".equals(name)) {
+                    scroll.setScrollY(frame % 2 == 0 ? 0 : 2); scroll.updateVisualScroll();
+                }
+                long frameStart = System.nanoTime(); ui.updateFonts();
+                long actStart = System.nanoTime(); stage.act(1f / 60);
+                long drawStart = System.nanoTime(); ScreenUtils.clear(ui.theme().background); stage.draw();
+                long drawEnd = System.nanoTime();
+                actTimes[frame] = drawStart - actStart; drawTimes[frame] = drawEnd - drawStart;
+                // Finish outside CPU submission timing to prevent hiding GPU backlog
+                // in later frames. The frame measure explicitly includes this wait.
+                Gdx.gl.glFinish(); frameTimes[frame] = System.nanoTime() - frameStart;
             }
-            long frameStart = System.nanoTime(); ui.updateFonts();
-            long actStart = System.nanoTime(); stage.act(1f / 60);
-            long drawStart = System.nanoTime(); ScreenUtils.clear(ui.theme().background); stage.draw();
-            long drawEnd = System.nanoTime();
-            actTimes[frame] = drawStart - actStart; drawTimes[frame] = drawEnd - drawStart;
-            // Finish outside CPU submission timing to prevent hiding GPU backlog
-            // in later frames. The frame measure explicitly includes this wait.
-            Gdx.gl.glFinish(); frameTimes[frame] = System.nanoTime() - frameStart;
-        }
-        long allocated = allocations() - allocatedBefore;
+            allocated = allocations() - allocatedBefore;
+        } finally { recording.close(); }
         if (ui.fonts().generation() != generation) throw new AssertionError("Glyph loading contaminated steady samples: " + name);
         if (scroll != null) { scroll.setScrollY(0); scroll.updateVisualScroll(); }
         GLProfiler profiler = new GLProfiler(Gdx.graphics); profiler.enable();

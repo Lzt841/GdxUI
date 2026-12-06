@@ -101,6 +101,21 @@ class UiFontsTest {
         }
     }
 
+    @Test void newlinesFormatControlsAndEmojiDoNotInitializeTheCjkSource() {
+        StubProvider provider = new StubProvider(); UiFonts fonts = new UiFonts(provider);
+        try {
+            fonts.width("中", 0); fonts.mediumWidth("中", -1); fonts.advance("中", 0);
+            fonts.width("?\n?\r\n?", 13);
+            fonts.width("?\u200D?\uFE0F", 13);
+            fonts.width("? 😀", 13);
+            assertEquals(0, provider.cjkCreations);
+            assertEquals(0, fonts.pendingGlyphCount());
+            fonts.width("? 中", 13);
+            assertEquals(1, provider.cjkCreations);
+            assertEquals(1, fonts.pendingGlyphCount());
+        } finally { fonts.dispose(); }
+    }
+
     @Test void multilineWidthIsTheWidestLine() {
         UiFonts fonts = new UiFonts(new StubProvider());
         try {

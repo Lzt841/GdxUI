@@ -9,12 +9,17 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.BitmapFontCache;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.Group;
+import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.IntSet;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.IntArray;
+import com.badlogic.gdx.utils.IntMap;
+import com.badlogic.gdx.utils.ObjectSet;
 import com.badlogic.gdx.utils.Queue;
 
 import java.io.BufferedReader;
@@ -49,9 +54,17 @@ public final class UiFonts implements Disposable {
     private final ObjectMap<BitmapFont, IntSet> requestedGlyphs = new ObjectMap<BitmapFont, IntSet>();
     private final Queue<GlyphRequest> pendingGlyphs = new Queue<GlyphRequest>();
     private final Array<BitmapFont> touchedFonts = new Array<BitmapFont>();
+    private final Array<GlyphRequest> attemptedGlyphs = new Array<GlyphRequest>();
     private final IntArray generatedCjkCodePoints = new IntArray();
     private final ObjectMap<UiFontProvider.Face, IntIntMap> faceCoverage = new ObjectMap<UiFontProvider.Face, IntIntMap>();
     private final ObjectMap<BitmapFont, FontTextCache> textCaches = new ObjectMap<BitmapFont, FontTextCache>();
+    private final IntSet deliveredCodePoints = new IntSet();
+    private final IntMap<Long> glyphGenerations = new IntMap<Long>();
+    private final TextLruCache<Long> textGenerations = new TextLruCache<Long>();
+    private final IntMap<MetricDependents> pendingMeasurements = new IntMap<MetricDependents>();
+    private final ObjectSet<Layout> changedLayouts = new ObjectSet<Layout>();
+    private final ObjectSet<Layout> invalidatedLayouts = new ObjectSet<Layout>();
+    private boolean unscopedMetricsChanged;
     private final UiEmojiRenderer emojiRenderer = new UiEmojiRenderer();
     private final GlyphLayout layout = new GlyphLayout();
     private final float referenceSize;
@@ -62,6 +75,7 @@ public final class UiFonts implements Disposable {
     private boolean draining, disposed;
     private int fallbackXAdvance;
     private long generation;
+    private long typographyGeneration;
     private long textGeometryBuildCount;
     private long mixedTextBuildCount;
     private long dynamicTextBuildCount;
@@ -232,7 +246,8 @@ public final class UiFonts implements Disposable {
             throw new IllegalArgumentException("Font scale must be finite and positive");
         if (Math.abs(scaleMultiplier - value) < .0001f) return;
         scaleMultiplier = value;
-        generation++;
+        typographyGeneration = ++generation;
+        textGenerations.clear();
     }
 
     /** Returns true once a glyph is present in the font's atlas, without triggering lazy generation. */
@@ -245,6 +260,28 @@ public final class UiFonts implements Disposable {
 
     /** Changes after newly requested glyphs or fallback atlas pages become available. */
     public synchronized long generation() { return generation; }
+
+    /** Changes only when the shared font scale changes, rather than on glyph delivery. */
+    public long typographyGeneration() { return typographyGeneration; }
+
+    /**
+     * Revision for a caption's metrics. Unrelated glyph delivery leaves it unchanged.
+     * Like other text caches, this retains at most 512 captions / 32768 UTF-16 units;
+     * document-sized strings conservatively use the collection revision.
+     */
+    public long textGeneration(String text) {
+        if (text == null || text.isEmpty()) return typographyGeneration;
+        if (text.length() > FontTextCache.MAX_TEXT_LENGTH) return generation;
+        Long cached = textGenerations.get(text);
+        if (cached != null) return cached.longValue();
+        long current = typographyGeneration;
+        for (int i = 0; i < text.length(); i++) {
+            Long delivered = glyphGenerations.get(text.charAt(i));
+            if (delivered != null) current = Math.max(current, delivered.longValue());
+        }
+        textGenerations.put(text, current);
+        return current;
+    }
 
     /** Number of glyph-quad builds, including transient, oversized text drawing. */
     public long getTextGeometryBuildCount() { return textGeometryBuildCount; }
@@ -351,32 +388,63 @@ public final class UiFonts implements Disposable {
         int loaded = 0;
         touchedFonts.clear();
         generatedCjkCodePoints.clear();
+        deliveredCodePoints.clear();
+        attemptedGlyphs.clear();
         draining = true;
         try {
             if (provider != null) {
                 int attempted = 0;
                 while (attempted < maxGlyphsPerUpdate && pendingGlyphs.size > 0) {
                     GlyphRequest request = pendingGlyphs.removeFirst();
+                    attemptedGlyphs.add(request);
                     attempted++;
-                    IntSet queued = requestedGlyphs.get(request.font);
-                    if (queued != null) queued.remove(request.codePoint);
-                    if (provider.generateGlyph(request.font, request.codePoint)) {
+                    if (cachedGlyph(request.font, request.codePoint) != null
+                        || provider.generateGlyph(request.font, request.codePoint)) {
                         if (!touchedFonts.contains(request.font, true)) touchedFonts.add(request.font);
                         if (request.font == cjk) generatedCjkCodePoints.add(request.codePoint);
+                        deliveredCodePoints.add(request.codePoint);
                         loaded++;
                     }
                 }
                 for (BitmapFont touched : touchedFonts) provider.flush(touched);
                 for (int i = 0; i < generatedCjkCodePoints.size; i++)
                     mirrorCjkGlyphToMonoFonts(generatedCjkCodePoints.get(i));
+                for (GlyphRequest request : attemptedGlyphs) {
+                    IntSet queued = requestedGlyphs.get(request.font);
+                    if (queued != null) queued.remove(request.codePoint);
+                }
             } else {
                 while (loaded < maxPagesPerUpdate && pendingPages.size > 0) {
                     loadPage(pendingPages.removeFirst().intValue());
                     loaded++;
                 }
             }
-        } finally { draining = false; }
-        if (loaded > 0) generation++;
+        } catch (RuntimeException | Error failure) {
+            // A failed flush can leave CPU glyphs present but their page not uploaded.
+            // Retry the entire batch before publishing metrics or retiring dependencies.
+            for (int i = attemptedGlyphs.size - 1; i >= 0; i--) pendingGlyphs.addFirst(attemptedGlyphs.get(i));
+            requestRendering();
+            throw failure;
+        } finally { draining = false; attemptedGlyphs.clear(); }
+        if (loaded > 0) {
+            generation++;
+            IntSet.IntSetIterator delivered = deliveredCodePoints.iterator();
+            while (delivered.hasNext) {
+                int point = delivered.next();
+                glyphGenerations.put(point, generation);
+                MetricDependents dependents = pendingMeasurements.get(point);
+                if (dependents != null) {
+                    unscopedMetricsChanged |= dependents.unscoped;
+                    changedLayouts.addAll(dependents.layouts);
+                    // Faces can request the same code point in different frame budgets.
+                    // Keep those owners until the last face has delivered its metrics.
+                    if (!hasPendingCodePoint(point)) pendingMeasurements.remove(point);
+                }
+            }
+            textGenerations.removeContaining(deliveredCodePoints);
+            for (FontTextCache cache : textCaches.values()) cache.glyphsDelivered(deliveredCodePoints);
+        }
+        if (pendingPages.size == 0 && pendingGlyphs.size == 0) pendingMeasurements.clear();
         if (pendingPages.size > 0 || pendingGlyphs.size > 0) requestRendering();
         return loaded;
     }
@@ -399,7 +467,11 @@ public final class UiFonts implements Disposable {
             for (BitmapFont.Glyph[] glyphRow : pageFont.getData().glyphs) {
                 if (glyphRow == null) continue;
                 for (BitmapFont.Glyph source : glyphRow) {
-                    if (source == null) continue;
+                    // BitmapFontData synthesizes a space for a CJK-only page.
+                    // It is not part of that atlas and must not replace Latin
+                    // spacing (or invalidate every caption containing spaces).
+                    if (source == null || pageForCodePoint.get(source.id, -1) != page) continue;
+                    deliveredCodePoints.add(source.id);
                     BitmapFont.Glyph clone = cloneGlyph(source, fontPage,
                         target == mono || monoFonts.contains(target, true));
                     target.getData().setGlyphRegion(clone, region);
@@ -518,7 +590,7 @@ public final class UiFonts implements Disposable {
             return;
         }
         FontTextCache owner = textCache(font);
-        owner.ensureGeneration(generation);
+        owner.ensureGeneration(typographyGeneration);
         Array<CachedDraw> sizes = owner.rendered.get(value);
         CachedDraw drawing = null;
         if (sizes != null) for (CachedDraw candidate : sizes) {
@@ -568,8 +640,12 @@ public final class UiFonts implements Disposable {
         FontTextCache cache = textCache(font);
         if (cache.requested.get(value) != null) return;
         for (int offset = 0; offset < value.length();) {
+            if (UiEmojiRenderer.isEmojiAt(value, offset)) {
+                offset = UiEmojiRenderer.nextClusterEnd(value, offset);
+                continue;
+            }
             int codePoint = Character.codePointAt(value, offset);
-            if (codePoint <= Character.MAX_VALUE) {
+            if (codePoint <= Character.MAX_VALUE && !isFontControl(codePoint)) {
                 if (provider == null) {
                     if (cachedGlyph(font, codePoint) == null) requestGlyph(codePoint);
                 } else {
@@ -631,13 +707,24 @@ public final class UiFonts implements Disposable {
 
     /** Creates the large fallback face only when a string needs one of its glyphs. */
     private synchronized boolean supportsCjk(int codePoint) {
-        if (provider == null || codePoint < 0 || codePoint > Character.MAX_VALUE || disposed) return false;
+        if (provider == null || codePoint < 0 || codePoint > Character.MAX_VALUE || disposed
+            || isFontControl(codePoint)) return false;
         if (cjk == null) {
             cjk = createProvided(provider, UiFontProvider.Face.CJK);
             allFonts.add(cjk);
             createdFonts.add(cjk);
         }
         return supports(UiFontProvider.Face.CJK, codePoint);
+    }
+
+    private static boolean isFontControl(int codePoint) {
+        return Character.isISOControl(codePoint) || Character.getType(codePoint) == Character.FORMAT
+            || codePoint >= 0xFE00 && codePoint <= 0xFE0F;
+    }
+
+    private boolean hasPendingCodePoint(int point) {
+        for (IntSet queued : requestedGlyphs.values()) if (queued.contains(point)) return true;
+        return false;
     }
 
     private void mirrorCjkGlyphToMonoFonts(int codePoint) {
@@ -676,14 +763,82 @@ public final class UiFonts implements Disposable {
         }
     }
 
-    public float width(String value, float size) { return width(regular, value, size); }
-    public float mediumWidth(String value, float size) { return width(medium, value, size); }
-    public float monoWidth(String value, float size) { return width(mono, value, size); }
+    public float width(String value, float size) { if (size > 0) trackMeasurement(null, regular, value); return width(regular, value, size); }
+    public float mediumWidth(String value, float size) { if (size > 0) trackMeasurement(null, medium, value); return width(medium, value, size); }
+    public float monoWidth(String value, float size) { if (size > 0) trackMeasurement(null, mono, value); return width(mono, value, size); }
+
+    /**
+     * Measures text and registers the layout that needs reflow when missing glyphs arrive.
+     * Pass {@code null} for drawing-only measurements that do not affect a preferred size.
+     * The overload without an owner conservatively refreshes all layouts for compatibility.
+     */
+    public float width(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, regular, value); return width(regular, value, size); }
+    /** Medium-face equivalent of {@link #width(Layout, String, float)}. */
+    public float mediumWidth(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, medium, value); return width(medium, value, size); }
+    /** Monospace equivalent of {@link #width(Layout, String, float)}. */
+    public float monoWidth(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, mono, value); return width(mono, value, size); }
 
     /** Pen movement including spaces and final side bearings, for adjacent text runs. */
-    public float advance(String value, float size) { return advance(regular, value, size); }
-    public float mediumAdvance(String value, float size) { return advance(medium, value, size); }
-    public float monoAdvance(String value, float size) { return advance(mono, value, size); }
+    public float advance(String value, float size) { if (size > 0) trackMeasurement(null, regular, value); return advance(regular, value, size); }
+    public float mediumAdvance(String value, float size) { if (size > 0) trackMeasurement(null, medium, value); return advance(medium, value, size); }
+    public float monoAdvance(String value, float size) { if (size > 0) trackMeasurement(null, mono, value); return advance(mono, value, size); }
+    /** Pen advance with the same layout dependency contract as {@link #width(Layout, String, float)}. */
+    public float advance(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, regular, value); return advance(regular, value, size); }
+    /** Medium-face equivalent of {@link #advance(Layout, String, float)}. */
+    public float mediumAdvance(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, medium, value); return advance(medium, value, size); }
+    /** Monospace equivalent of {@link #advance(Layout, String, float)}. */
+    public float monoAdvance(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, mono, value); return advance(mono, value, size); }
+
+    private void trackMeasurement(Layout owner, BitmapFont font, String value) {
+        if (value == null || value.isEmpty() || disposed) return;
+        requestText(font, value);
+        if (pendingGlyphs.size == 0 && pendingPages.size == 0) return;
+        for (int offset = 0; offset < value.length();) {
+            if (UiEmojiRenderer.isEmojiAt(value, offset)) {
+                offset = UiEmojiRenderer.nextClusterEnd(value, offset);
+                continue;
+            }
+            int point = value.codePointAt(offset);
+            offset += Character.charCount(point);
+            if (point > Character.MAX_VALUE || isFontControl(point) || cachedGlyph(font, point) != null) continue;
+            boolean pending;
+            if (provider == null) pending = !loadedPages.contains(pageForCodePoint.get(point, -1))
+                && requestedPages.contains(pageForCodePoint.get(point, -1));
+            else {
+                BitmapFont selected = supports(faceForFont.get(font, UiFontProvider.Face.REGULAR), point) ? font : cjk;
+                IntSet queued = requestedGlyphs.get(selected);
+                pending = queued != null && queued.contains(point);
+            }
+            if (!pending) continue;
+            MetricDependents dependents = pendingMeasurements.get(point);
+            if (dependents == null) { dependents = new MetricDependents(); pendingMeasurements.put(point, dependents); }
+            if (owner == null || dependents.layouts.size >= 128) {
+                // Paused loading must not retain an unbounded history of replaced pages.
+                dependents.unscoped = true;
+                dependents.layouts.clear();
+            } else if (!dependents.unscoped) dependents.layouts.add(owner);
+        }
+    }
+
+    /** Applies only the affected measurement branches. Returns true for an unscoped legacy measurement. */
+    boolean invalidateMeasuredLayouts(Group root) {
+        boolean all = unscopedMetricsChanged;
+        if (!all && root != null) {
+            for (Layout layout : changedLayouts) {
+                if (layout instanceof Actor) {
+                    Actor actor = (Actor) layout;
+                    if (actor != root && !actor.isDescendantOf(root)) continue;
+                    for (Actor ancestor = actor; ancestor != null; ancestor = ancestor.getParent()) {
+                        if (ancestor instanceof Layout) invalidatedLayouts.add((Layout) ancestor);
+                        if (ancestor == root) break;
+                    }
+                } else invalidatedLayouts.add(layout);
+            }
+            for (Layout layout : invalidatedLayouts) layout.invalidate();
+        }
+        invalidatedLayouts.clear(); changedLayouts.clear(); unscopedMetricsChanged = false;
+        return all;
+    }
 
     /**
      * Returns the pen position at each supplied UTF-16 boundary in one pass.
@@ -774,7 +929,7 @@ public final class UiFonts implements Disposable {
     /** Segments and measures at reference size once; stable mixed captions allocate no substrings. */
     private MixedText mixedText(BitmapFont base, String value) {
         FontTextCache cache = textCache(base);
-        cache.ensureGeneration(generation);
+        cache.ensureGeneration(typographyGeneration);
         MixedText cached = cache.mixed.get(value);
         if (cached != null) return cached;
         mixedTextBuildCount++;
@@ -871,7 +1026,7 @@ public final class UiFonts implements Disposable {
 
     private DynamicText dynamicText(BitmapFont base, String value) {
         FontTextCache cache = textCache(base);
-        cache.ensureGeneration(generation);
+        cache.ensureGeneration(typographyGeneration);
         DynamicText cached = cache.dynamic.get(value);
         if (cached != null) return cached;
         dynamicTextBuildCount++;
@@ -960,6 +1115,11 @@ public final class UiFonts implements Disposable {
         }
     }
 
+    private static final class MetricDependents {
+        final ObjectSet<Layout> layouts = new ObjectSet<Layout>();
+        boolean unscoped;
+    }
+
     /** Bounds both key and run retention; document-sized strings stay transient. */
     private static final class FontTextCache {
         static final int MAX_ENTRIES = 512, MAX_CHARACTERS = 32768, MAX_TEXT_LENGTH = 1024;
@@ -979,6 +1139,15 @@ public final class UiFonts implements Disposable {
             dynamic.clear(); mixed.clear();
             clearRendered();
             generation = current;
+        }
+        void glyphsDelivered(IntSet delivered) {
+            dynamic.removeContaining(delivered);
+            mixed.removeContaining(delivered);
+            for (CachedDraw drawing = oldestRendered; drawing != null;) {
+                CachedDraw next = drawing.next;
+                if (containsGlyph(drawing.text, delivered)) removeRendered(drawing);
+                drawing = next;
+            }
         }
         void clearRendered() {
             while (oldestRendered != null) removeRendered(oldestRendered);
@@ -1045,6 +1214,24 @@ public final class UiFonts implements Disposable {
             if (oldest == null) oldest = entry;
         }
         void clear() { entries.clear(); oldest = newest = null; characters = 0; }
+        void removeContaining(IntSet delivered) {
+            for (TextLruEntry<T> entry = oldest; entry != null;) {
+                TextLruEntry<T> next = entry.next;
+                if (containsGlyph(entry.key, delivered)) {
+                    entries.remove(entry.key); characters -= entry.key.length();
+                    if (entry.previous != null) entry.previous.next = entry.next;
+                    else oldest = entry.next;
+                    if (entry.next != null) entry.next.previous = entry.previous;
+                    else newest = entry.previous;
+                }
+                entry = next;
+            }
+        }
+    }
+
+    private static boolean containsGlyph(String text, IntSet codePoints) {
+        for (int i = 0; i < text.length(); i++) if (codePoints.contains(text.charAt(i))) return true;
+        return false;
     }
 
     private static final class TextLruEntry<T> {
@@ -1178,8 +1365,11 @@ public final class UiFonts implements Disposable {
         requestedGlyphs.clear();
         pendingGlyphs.clear();
         touchedFonts.clear();
+        attemptedGlyphs.clear();
         generatedCjkCodePoints.clear();
         faceCoverage.clear();
+        deliveredCodePoints.clear(); glyphGenerations.clear(); textGenerations.clear();
+        pendingMeasurements.clear(); changedLayouts.clear(); invalidatedLayouts.clear();
         for (FontTextCache cache : textCaches.values()) cache.clearRendered();
         textCaches.clear();
         emojiRenderer.dispose();

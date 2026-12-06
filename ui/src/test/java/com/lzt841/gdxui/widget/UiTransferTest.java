@@ -239,13 +239,17 @@ class UiTransferTest {
         return (String)method.invoke(rows, index, width);
     }
     private static void touch(Actor rows, float downY, float upY, boolean cancel) {
-        InputListener capture = (InputListener)rows.getCaptureListeners().first();
-        InputListener pointer = (InputListener)rows.getListeners().first();
+        InputListener capture = firstInputListener(rows.getCaptureListeners());
+        InputListener pointer = firstInputListener(rows.getListeners());
         InputEvent event = new InputEvent();
         assertTrue(capture.touchDown(event, 12, downY, 0, Input.Buttons.LEFT), "The capture listener must receive native Stage touchUp");
         pointer.touchDown(event, 12, downY, 0, Input.Buttons.LEFT);
         if (cancel) { event.setStageX(Integer.MIN_VALUE); event.setStageY(Integer.MIN_VALUE); }
         capture.touchUp(event, 12, upY, 0, Input.Buttons.LEFT);
         pointer.touchUp(event, 12, upY, 0, Input.Buttons.LEFT);
+    }
+    private static InputListener firstInputListener(Iterable<EventListener> listeners) {
+        for (EventListener listener : listeners) if (listener instanceof InputListener) return (InputListener)listener;
+        throw new AssertionError("A pointer input listener is required");
     }
 }

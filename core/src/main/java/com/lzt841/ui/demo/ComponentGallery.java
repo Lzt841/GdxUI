@@ -4,9 +4,12 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
+import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 import com.badlogic.gdx.utils.Disposable;
 import com.lzt841.gdxui.UiContext;
 import com.lzt841.gdxui.UiControl;
@@ -29,6 +32,21 @@ import com.lzt841.gdxui.layout.UiWrapLayout;
 import com.lzt841.gdxui.layout.UiFlexLayout;
 import com.lzt841.gdxui.layout.UiStackLayout;
 import com.lzt841.gdxui.layout.UiAspectRatio;
+import com.lzt841.gdxui.layout.UiBorderLayout;
+import com.lzt841.gdxui.layout.UiGridLayout;
+import com.lzt841.gdxui.layout.UiMasonryLayout;
+import com.lzt841.gdxui.layout.UiAnchorLayout;
+import com.lzt841.gdxui.layout.UiConstrainedBox;
+import com.lzt841.gdxui.layout.UiDeckLayout;
+import com.lzt841.gdxui.layout.UiResponsiveLayout;
+import com.lzt841.gdxui.layout.UiUniformGrid;
+import com.lzt841.gdxui.layout.UiButtonBar;
+import com.lzt841.gdxui.layout.UiRadialLayout;
+import com.lzt841.gdxui.layout.UiMultiSplitPane;
+import com.lzt841.gdxui.layout.UiWeightedGrid;
+import com.lzt841.gdxui.layout.UiDockLayout;
+import com.lzt841.gdxui.layout.UiScaleBox;
+import com.lzt841.gdxui.text.UiTextBoundary;
 import com.badlogic.gdx.utils.Align;
 import com.lzt841.gdxui.widget.*;
 import java.util.ArrayList;
@@ -48,6 +66,8 @@ public final class ComponentGallery extends Table implements Disposable {
     private UiTextField search;
     private UiSelect pageSelectorControl;
     private UiCodeEditor editor;
+    private UiFilePicker.ReadExecutor fileReadExecutor;
+    private UiFilePicker filePickerPreview;
     private String selectedPage = "Components", category = "All components", query = "";
     private String graphView = "Node graph";
     private String projectName = "My application", framework = "libGDX 1.14";
@@ -55,6 +75,13 @@ public final class ComponentGallery extends Table implements Disposable {
     private float volume = 72;
     private boolean compact, singleColumn, phoneLayout, building;
     private boolean shellBuilt;
+    private List<Demo> componentDemos;
+    private final List<PreviewSlot> activePreviews = new ArrayList<PreviewSlot>();
+    private UiScrollPane currentScroll;
+    private final Vector2 previewPosition = new Vector2();
+    private float lazyScrollX = Float.NaN, lazyScrollY = Float.NaN, lazyWidth = Float.NaN, lazyHeight = Float.NaN, lazyContentHeight = Float.NaN;
+    private boolean lazyScanRequested = true;
+    private long previewBuildCount, codeFitBuildCount, ratingFormatCount;
     private final Map<String, Supplier<Actor>> extensionPages = new LinkedHashMap<String, Supplier<Actor>>();
 
     /** Registers a platform-specific demo without adding platform libraries to the shared gallery. */
@@ -65,6 +92,13 @@ public final class ComponentGallery extends Table implements Disposable {
         // shell is built, so they are included without rebuilding the expensive
         // first page a second time during startup.
         if (shellBuilt) buildShell();
+    }
+
+    /** Supplies the platform application's worker without adding thread APIs to shared gallery code. */
+    public ComponentGallery fileReadExecutor(UiFilePicker.ReadExecutor executor) {
+        fileReadExecutor = executor;
+        if (filePickerPreview != null) filePickerPreview.readExecutor(executor);
+        return this;
     }
 
     public ComponentGallery(UiContext ui) {
@@ -87,6 +121,8 @@ public final class ComponentGallery extends Table implements Disposable {
         restorePreferences();
         if (configure != null) configure.accept(this);
         if (requestedPage != null && extensionPages.containsKey(requestedPage)) selectedPage = requestedPage;
+        compact = ui.stage().getWidth() < 1030;
+        singleColumn = ui.stage().getWidth() - (compact ? 0 : 224) < 780;
         buildShell();
         shellBuilt = true;
         ui.stage().shortcut(Input.Keys.K, true, () -> {
@@ -121,16 +157,23 @@ public final class ComponentGallery extends Table implements Disposable {
     private void buildShell() {
         if (building) return;
         building = true;
-        phoneLayout = phone();
-        clearChildren();
-        if (!compact) add(sidebar()).width(224).growY();
-        Table workspace = new Table();
-        workspace.add(toolbar()).height(phone() ? 112 : 65).growX(); workspace.row();
-        workspace.add(page).grow().minSize(0); workspace.row();
-        workspace.add(statusbar()).height(29).growX();
-        add(workspace).grow().minSize(0);
-        rebuildPage();
-        building = false;
+        try {
+            if (phoneLayout != phone() && componentDemos != null) {
+                // These factories have explicit phone/desktop construction branches.
+                // Compact navigation and column changes can reuse the same previews.
+                for (Demo demo : componentDemos) { demo.card = null; demo.preview = null; }
+                if (filePickerPreview != null) { filePickerPreview.close(); filePickerPreview = null; }
+            }
+            phoneLayout = phone();
+            clearChildren();
+            if (!compact) add(sidebar()).width(224).growY();
+            Table workspace = new Table();
+            workspace.add(toolbar()).height(phone() ? 112 : 65).growX(); workspace.row();
+            workspace.add(page).grow().minSize(0); workspace.row();
+            workspace.add(statusbar()).height(29).growX();
+            add(workspace).grow().minSize(0);
+            rebuildPage();
+        } finally { building = false; }
     }
 
     private Table sidebar() {
@@ -277,6 +320,7 @@ public final class ComponentGallery extends Table implements Disposable {
 
     private void rebuildPage() {
         page.clearChildren();
+        activePreviews.clear(); currentScroll = null; lazyScanRequested = true;
         if (ui.stage().getKeyboardFocus() != search) ui.stage().setKeyboardFocus(null);
         Table body = new Table(); body.top().left().pad(ui.metrics().margin(compact ? 25 : 32));
         currentBody = body;
@@ -291,8 +335,8 @@ public final class ComponentGallery extends Table implements Disposable {
             body.add(extensionPages.get(selectedPage).get()).growX().minWidth(0);
         }
         else buildComponents(body);
-        UiScrollPane scroll = new UiScrollPane(ui, body); scroll.setName("page-scroll");
-        page.add(scroll).grow().minSize(0); invalidateHierarchy();
+        currentScroll = new UiScrollPane(ui, body); currentScroll.setName("page-scroll");
+        page.add(currentScroll).grow().minSize(0); invalidateHierarchy();
     }
 
     private void pageHeading(Table body, String title, String description, String badge) {
@@ -325,7 +369,35 @@ public final class ComponentGallery extends Table implements Disposable {
             filterRow.add(new IconWidget(UiIcon.GRID, false)).size(14).padRight(7); filterRow.add(muted("Live previews", 11));
         }
         body.add(filterRow).growX().padBottom(23); body.row();
-        Table grid = new Table(); List<Demo> demos = new ArrayList<Demo>();
+        Table grid = new Table();
+        int count = 0, columns = singleColumn ? 1 : 2;
+        String normalizedQuery = query.toLowerCase(Locale.ROOT);
+        Demo onlyMatch = null;
+        for (Demo demo : componentDemos()) {
+            if (!matches(demo, normalizedQuery)) continue;
+            grid.add(demoCard(demo)).growX().minWidth(0).uniformX().top().padBottom(20)
+                .padRight(columns == 2 && count % 2 == 0 ? 10 : 0).padLeft(columns == 2 && count % 2 == 1 ? 10 : 0);
+            onlyMatch = demo;
+            count++; if (count % columns == 0) grid.row();
+        }
+        // A directly requested sample stays available to keyboard navigation and
+        // programmatic inspection immediately, as before. The full catalog is lazy.
+        if (count == 1) onlyMatch.preview.ensureCreated();
+        if (count % columns != 0) grid.add().growX().minWidth(0).uniformX();
+        if (count == 0 && !query.isEmpty()) {
+            UiPanel empty = new UiPanel(ui); empty.add(new UiLabel(ui, "No components found", 17).medium()).pad(25); empty.row();
+            empty.add(muted("Try a different search or component category.", 13)).padBottom(25); grid.add(empty).growX();
+        }
+        body.add(grid).growX().minWidth(0); body.row();
+        Table footer = new Table();
+        footer.add(new IconWidget(UiIcon.INFO, false)).size(14).padRight(7);
+        footer.add(muted("Every preview is interactive. Use Tab to explore with your keyboard.", 11).wrap(true)).growX().minWidth(0).left();
+        body.add(footer).growX().padBottom(5);
+    }
+
+    private List<Demo> componentDemos() {
+        if (componentDemos != null) return componentDemos;
+        List<Demo> demos = new ArrayList<Demo>();
         demos.add(new Demo("Buttons", "Actions with just the right amount of emphasis.", "Inputs", UiIcon.COMMAND, this::buttonsDemo, "new UiButton(ui, \"Create\", PRIMARY)"));
         demos.add(new Demo("Numeric inputs", "Precise, bounded values that stay easy to adjust.", "Inputs", UiIcon.SLIDERS, this::numberDemo, "new UiNumberField(ui, 0, 100, 1, 42)"));
         demos.add(new Demo("Form validation", "Responsive field labels, required values and inline validation.", "Inputs", UiIcon.TYPE, this::formDemo, "new UiForm(ui).addItem(new UiFormItem(ui, label, field))"));
@@ -392,29 +464,50 @@ public final class ComponentGallery extends Table implements Disposable {
         demos.add(new Demo("Multiline editor", "Comfortable editing for notes and configuration.", "Inputs", UiIcon.TYPE, this::textAreaDemo, "new UiTextArea(ui).wrap(true).autoIndent(true)"));
         demos.add(new Demo("Tree navigation", "An interactive hierarchy for projects and content.", "Data display", UiIcon.FOLDER, this::treeDemo, "new UiTreeView(ui).add(root)"));
         demos.add(new Demo("Data table", "Sort and select rows in a dense, readable layout.", "Data display", UiIcon.GRID, this::dataTableComponentDemo, "new UiDataTable(ui)"));
-        int count = 0, columns = singleColumn ? 1 : 2;
-        for (Demo demo : demos) {
-            if (!matches(demo)) continue;
-            grid.add(demoCard(demo)).growX().minWidth(0).uniformX().top().padBottom(20)
-                .padRight(columns == 2 && count % 2 == 0 ? 10 : 0).padLeft(columns == 2 && count % 2 == 1 ? 10 : 0);
-            count++; if (count % columns == 0) grid.row();
-        }
-        if (count % columns != 0) grid.add().growX().minWidth(0).uniformX();
-        if (count == 0 && !query.isEmpty()) {
-            UiPanel empty = new UiPanel(ui); empty.add(new UiLabel(ui, "No components found", 17).medium()).pad(25); empty.row();
-            empty.add(muted("Try a different search or component category.", 13)).padBottom(25); grid.add(empty).growX();
-        }
-        body.add(grid).growX().minWidth(0); body.row();
-        Table footer = new Table();
-        footer.add(new IconWidget(UiIcon.INFO, false)).size(14).padRight(7);
-        footer.add(muted("Every preview is interactive. Use Tab to explore with your keyboard.", 11).wrap(true)).growX().minWidth(0).left();
-        body.add(footer).growX().padBottom(5);
+        demos.add(new Demo("Tag input", "Enter removable tags while keeping the draft editable.", "Inputs", UiIcon.TYPE, this::tagInputDemo, "new UiTagInput(ui).tags(\"Desktop\", \"Mobile\").maxTags(8)"));
+        demos.add(new Demo("Checkbox group", "Manage several keyed choices as a single cancellable value.", "Inputs", UiIcon.CHECK, this::checkboxGroupDemo, "new UiCheckboxGroup(ui).addOption(\"desktop\", \"Desktop\", true)"));
+        demos.add(new Demo("Radio group", "Keep one keyed choice with native keyboard navigation.", "Inputs", UiIcon.CHECK, this::radioGroupDemo, "new UiRadioGroup(ui).addOption(\"stable\", \"Stable\").setSelectedKey(\"stable\")"));
+        demos.add(new Demo("Card", "Compose a heading, actions, content and footer on one surface.", "Data display", UiIcon.FILE, this::cardDemo, "new UiCard(ui, title).description(copy).body(content).footer(actions)"));
+        demos.add(new Demo("Collapse group", "Coordinate multiple disclosure panels with stable keys.", "Data display", UiIcon.CHEVRON_DOWN, this::collapseDemo, "new UiCollapse(ui).multiple(false).addPane(key, title, content, true)"));
+        demos.add(new Demo("Border layout", "Reserve edge regions before assigning the center workspace.", "Data display", UiIcon.LAYOUT, this::borderLayoutDemo, "new UiBorderLayout(ui).top(toolbar).left(sidebar).center(content)"));
+        demos.add(new Demo("Spanning grid", "Place content in fixed columns with explicit column spans.", "Data display", UiIcon.GRID, this::spanningGridDemo, "new UiGridLayout(ui).columns(3).add(header, 3).add(first).add(second, 2)"));
+        demos.add(new Demo("Masonry layout", "Arrange cards of different heights into responsive columns.", "Data display", UiIcon.LAYOUT, this::masonryDemo, "new UiMasonryLayout(ui).minColumnWidth(140).maxColumns(3).add(card)"));
+        demos.add(new Demo("Search field", "Edit a query, clear it or submit it through one consistent control.", "Inputs", UiIcon.SEARCH, this::searchFieldDemo, "new UiSearchField(ui).onSearch(query -> search(query))"));
+        demos.add(new Demo("Avatar group", "Show a compact team with a count of additional members.", "Data display", UiIcon.COMPONENTS, this::avatarGroupDemo, "new UiAvatarGroup(ui).maxVisible(3).add(new UiAvatar(ui, name))"));
+        demos.add(new Demo("State view", "Keep content while switching between loading, empty and error states.", "Feedback", UiIcon.REFRESH, this::stateViewDemo, "new UiStateView(ui, content).state(UiStateView.State.LOADING)"));
+        demos.add(new Demo("Anchor layout", "Position overlays with proportional anchors and explicit edge offsets.", "Data display", UiIcon.LAYOUT, this::anchorLayoutDemo, "new UiAnchorLayout(ui).add(content).anchors(content, 0, 0, 1, 1)"));
+        demos.add(new Demo("Constrained box", "Bound readable content width and align it within the available area.", "Data display", UiIcon.LAYOUT, this::constrainedBoxDemo, "new UiConstrainedBox(ui).maxWidth(280).actor(content)"));
+        demos.add(new Demo("Deck layout", "Retain several pages while only the selected page draws and receives input.", "Data display", UiIcon.LAYOUT, this::deckLayoutDemo, "new UiDeckLayout(ui).add(\"details\", details).add(\"activity\", activity)"));
+        demos.add(new Demo("Password field", "Edit a masked value with a standard visibility button and automatic privacy reset.", "Inputs", UiIcon.TYPE, this::passwordFieldDemo, "new UiPasswordField(ui).onChange(value -> validate(value))"));
+        demos.add(new Demo("Virtual list", "Browse thousands of records with a bounded pool of reusable row actors.", "Data display", UiIcon.FILE, this::virtualListDemo, "new UiVirtualList<Integer>(ui, 38, factory, binder).items(records)"));
+        demos.add(new Demo("Responsive layout", "Choose a retained page from explicit width breakpoints.", "Data display", UiIcon.LAYOUT, this::responsiveLayoutDemo, "new UiResponsiveLayout(ui).add(\"compact\", 0, compact).add(\"wide\", 420, wide)"));
+        demos.add(new Demo("Uniform grid", "Give inventory slots and keypad actions equal row and column sizes.", "Data display", UiIcon.GRID, this::uniformGridDemo, "new UiUniformGrid(ui, 3).gap(8).add(first).add(second)"));
+        demos.add(new Demo("Command palette", "Find and execute keyed commands with cached filtering and pooled results.", "Inputs", UiIcon.SEARCH, this::commandPaletteDemo, "new UiCommandPalette(ui).commands(commands).onExecute(command -> update())"));
+        demos.add(new Demo("Cascader", "Preview a hierarchy by level, then explicitly confirm the chosen value.", "Inputs", UiIcon.FOLDER, this::cascaderDemo, "new UiCascader(ui, roots).onChange(node -> update(node))"));
+        demos.add(new Demo("Button bar", "Keep actions on one line when they fit and stack them at narrow widths.", "Data display", UiIcon.LAYOUT, this::buttonBarDemo, "new UiButtonBar(ui).equalWidth(true).add(cancel).add(save)"));
+        demos.add(new Demo("Radial layout", "Position retained shortcut actors around a circle or an arc.", "Data display", UiIcon.LAYOUT, this::radialLayoutDemo, "new UiRadialLayout(ui).startAngle(90).sweepAngle(360).add(action)"));
+        demos.add(new Demo("Multiple select", "Search and preview several choices before explicitly confirming the selection.", "Inputs", UiIcon.CHECK, this::multiSelectDemo, "new UiMultiSelect(ui, options).onChange(keys -> update(keys))"));
+        demos.add(new Demo("Virtual grid", "Browse thousands of responsive resource cards using a bounded pool of actors.", "Data display", UiIcon.GRID, this::virtualGridDemo, "new UiVirtualGrid<Integer>(ui, 60, factory, binder).autoColumns(120).items(records)"));
+        demos.add(new Demo("Multiple split panes", "Resize adjacent retained panes along either axis.", "Data display", UiIcon.LAYOUT, this::multiSplitDemo, "new UiMultiSplitPane(ui).add(files, 1).add(editor, 3).add(details, 1)"));
+        demos.add(new Demo("Weighted grid", "Combine row and column spans with weighted track expansion.", "Data display", UiIcon.GRID, this::weightedGridDemo, "new UiWeightedGrid(ui, 2, 3).add(header, 0, 0, 2, 1).add(main, 0, 1, 1, 2)"));
+        demos.add(new Demo("Calendar", "Select a day from an embedded month view with retained standard buttons.", "Inputs", UiIcon.GRID, this::calendarDemo, "new UiCalendar(ui).month(2026, 12).onChange(date -> update(date))"));
+        demos.add(new Demo("Date range picker", "Preview inclusive start and end dates before explicitly confirming.", "Inputs", UiIcon.GRID, this::dateRangeDemo, "new UiDateRangePicker(ui).value(start, end).onChange(range -> update(range))"));
+        demos.add(new Demo("Dock layout", "Consume edge regions in actor order and fill the remaining workspace.", "Data display", UiIcon.LAYOUT, this::dockLayoutDemo, "new UiDockLayout(ui).add(tools, UiDockLayout.Edge.TOP).add(content)"));
+        demos.add(new Demo("Scale box", "Fit a retained design canvas with clipping and correct transformed input.", "Data display", UiIcon.LAYOUT, this::scaleBoxDemo, "new UiScaleBox(ui, canvas).contentSize(400, 220).mode(UiScaleBox.Mode.FIT)"));
+        componentDemos = demos;
+        return demos;
     }
 
-    private boolean matches(Demo demo) {
+    private boolean matches(Demo demo, String normalizedQuery) {
+        if (!"All components".equals(category) && !demo.category.equals(category)) return false;
+        if (normalizedQuery.isEmpty()) return true;
         String key = extendedDemoKey(demo.title);
-        return ("All components".equals(category) || demo.category.equals(category))
-            && (demo.title + " " + demo.description + " " + demo.code + (key == null ? "" : " " + ui.tr(key + ".title") + " " + ui.tr(key + ".description"))).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT));
+        String title = key == null ? "" : ui.tr(key + ".title"), description = key == null ? "" : ui.tr(key + ".description");
+        if (demo.searchText == null || !title.equals(demo.searchTitle) || !description.equals(demo.searchDescription)) {
+            demo.searchTitle = title; demo.searchDescription = description;
+            demo.searchText = (demo.title + " " + demo.description + " " + demo.code + " " + title + " " + description).toLowerCase(Locale.ROOT);
+        }
+        return demo.searchText.contains(normalizedQuery);
     }
     private String extendedDemoKey(String title) {
         if ("Rating".equals(title)) return "demo.rating";
@@ -432,9 +525,44 @@ public final class ComponentGallery extends Table implements Disposable {
         if ("Aspect ratio".equals(title)) return "demo.aspect";
         if ("Tree select".equals(title)) return "demo.treeSelect";
         if ("Transfer".equals(title)) return "demo.transfer";
+        if ("Tag input".equals(title)) return "demo.tagInput";
+        if ("Checkbox group".equals(title)) return "demo.checkboxGroup";
+        if ("Radio group".equals(title)) return "demo.radioGroup";
+        if ("Card".equals(title)) return "demo.card";
+        if ("Collapse group".equals(title)) return "demo.collapse";
+        if ("Border layout".equals(title)) return "demo.border";
+        if ("Spanning grid".equals(title)) return "demo.spanningGrid";
+        if ("Masonry layout".equals(title)) return "demo.masonry";
+        if ("Search field".equals(title)) return "demo.searchField";
+        if ("Avatar group".equals(title)) return "demo.avatarGroup";
+        if ("State view".equals(title)) return "demo.stateView";
+        if ("Anchor layout".equals(title)) return "demo.anchor";
+        if ("Constrained box".equals(title)) return "demo.constrained";
+        if ("Deck layout".equals(title)) return "demo.deck";
+        if ("Password field".equals(title)) return "demo.passwordField";
+        if ("Virtual list".equals(title)) return "demo.virtualList";
+        if ("Responsive layout".equals(title)) return "demo.responsiveLayout";
+        if ("Uniform grid".equals(title)) return "demo.uniformGrid";
+        if ("Command palette".equals(title)) return "demo.commandPalette";
+        if ("Cascader".equals(title)) return "demo.cascader";
+        if ("Button bar".equals(title)) return "demo.buttonBar";
+        if ("Radial layout".equals(title)) return "demo.radialLayout";
+        if ("Multiple select".equals(title)) return "demo.multiSelect";
+        if ("Virtual grid".equals(title)) return "demo.virtualGrid";
+        if ("Multiple split panes".equals(title)) return "demo.multiSplit";
+        if ("Weighted grid".equals(title)) return "demo.weightedGrid";
+        if ("Calendar".equals(title)) return "demo.calendar";
+        if ("Date range picker".equals(title)) return "demo.dateRange";
+        if ("Dock layout".equals(title)) return "demo.dock";
+        if ("Scale box".equals(title)) return "demo.scaleBox";
         return null;
     }
     private Table demoCard(Demo demo) {
+        if (demo.card != null) {
+            refreshRetainedCard(demo.card);
+            activePreviews.add(demo.preview);
+            return demo.card;
+        }
         UiPanel card = new UiPanel(ui).radius(11); card.pad(0);
         Table heading = new Table();
         heading.add(new IconWidget(demo.icon, false)).size(16).padRight(9);
@@ -459,17 +587,41 @@ public final class ComponentGallery extends Table implements Disposable {
         else if ("Multiline editor".equals(demo.title)) previewHeight = Math.max(previewHeight, 340 * ui.fonts().getScaleMultiplier());
         else if ("Tree navigation".equals(demo.title)) previewHeight = Math.max(previewHeight, 420 * ui.fonts().getScaleMultiplier());
         else if ("Carousel".equals(demo.title)) previewHeight = Math.max(280, 220 * ui.fonts().getScaleMultiplier());
-        if ("Responsive grid".equals(demo.title) || "Wrapping layout".equals(demo.title)
+        boolean naturalHeight = "Responsive grid".equals(demo.title) || "Wrapping layout".equals(demo.title)
             || "Form validation".equals(demo.title) || "Range slider".equals(demo.title)
             || "Action dropdown".equals(demo.title) || "Descriptions".equals(demo.title)
             || "Statistic".equals(demo.title) || "Result".equals(demo.title)
             || "Flex layout".equals(demo.title) || "Stack layout".equals(demo.title)
-            || "Aspect ratio".equals(demo.title) || "Tree select".equals(demo.title) || "Transfer".equals(demo.title))
-            card.add(demo.factory.create()).growX().minWidth(0).pad(0, 20, 15, 20);
-        else card.add(demo.factory.create()).height(previewHeight).growX().minWidth(0).pad(0, 20, 15, 20);
+            || "Aspect ratio".equals(demo.title) || "Tree select".equals(demo.title) || "Transfer".equals(demo.title)
+            || "Tag input".equals(demo.title) || "Checkbox group".equals(demo.title) || "Radio group".equals(demo.title)
+            || "Card".equals(demo.title) || "Collapse group".equals(demo.title) || "Border layout".equals(demo.title)
+            || "Spanning grid".equals(demo.title) || "Masonry layout".equals(demo.title)
+            || "Search field".equals(demo.title) || "Avatar group".equals(demo.title) || "State view".equals(demo.title)
+            || "Anchor layout".equals(demo.title) || "Constrained box".equals(demo.title) || "Deck layout".equals(demo.title)
+            || "Password field".equals(demo.title) || "Virtual list".equals(demo.title)
+            || "Responsive layout".equals(demo.title) || "Uniform grid".equals(demo.title)
+            || "Command palette".equals(demo.title) || "Cascader".equals(demo.title)
+            || "Button bar".equals(demo.title) || "Radial layout".equals(demo.title)
+            || "Multiple select".equals(demo.title) || "Virtual grid".equals(demo.title)
+            || "Multiple split panes".equals(demo.title) || "Weighted grid".equals(demo.title)
+            || "Calendar".equals(demo.title) || "Date range picker".equals(demo.title)
+            || "Dock layout".equals(demo.title) || "Scale box".equals(demo.title);
+        PreviewSlot preview = new PreviewSlot(demo, naturalHeight ? Math.max(previewHeight, 260) : previewHeight);
+        demo.preview = preview;
+        activePreviews.add(preview);
+        if (naturalHeight) card.add(preview).growX().minWidth(0).pad(0, 20, 15, 20);
+        else card.add(preview).height(previewHeight).growX().minWidth(0).pad(0, 20, 15, 20);
         card.row();
         card.add(new CodeStrip(demo.code)).height(39).growX();
+        demo.card = card;
         return card;
+    }
+
+    private static void refreshRetainedCard(Actor actor) {
+        // A filtered-out card may have missed the Stage's metrics invalidation.
+        if (actor instanceof UiPanel) ((UiPanel)actor).refreshMetrics();
+        if (actor instanceof Layout) ((Layout)actor).invalidate();
+        if (actor instanceof Group) for (Actor child : ((Group)actor).getChildren()) refreshRetainedCard(child);
     }
 
     private Table buttonsDemo() {
@@ -489,6 +641,449 @@ public final class ComponentGallery extends Table implements Disposable {
         second.add(new UiButton(ui, "").icon(UiIcon.MORE).onClick(this::showPreferences)).size(36);
         if (phone()) { demo.clearChildren(); demo.add(first).top().padRight(12); demo.add(second).top(); }
         else demo.add(second).left().padTop(13);
+        return demo;
+    }
+
+    private Table tagInputDemo() {
+        UiTagInput tags = new UiTagInput(ui, ui.tr("demo.tagInput.placeholder")).tags("Desktop", "Mobile").maxTags(8);
+        tags.setName("demo-tag-input");
+        Table demo = localizedDemo(() -> tags.placeholder(ui.tr("demo.tagInput.placeholder")));
+        demo.add(tags).growX(); demo.row();
+        demo.add(muted("", 11).localize("demo.tagInput.help").wrap(true)).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table checkboxGroupDemo() {
+        UiCheckboxGroup group = new UiCheckboxGroup(ui).addOption("desktop", "Desktop", true)
+            .addOption("android", "Android", true).addOption("ios", "iOS").addOption("web", "Web");
+        group.optionDisabled("web", true); group.setName("demo-checkbox-group");
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        demo.add(group).growX(); demo.row();
+        demo.add(muted("", 11).localize("demo.checkboxGroup.help").wrap(true)).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table radioGroupDemo() {
+        UiRadioGroup group = new UiRadioGroup(ui).addOption("stable", ui.tr("demo.radioGroup.stable"))
+            .addOption("preview", ui.tr("demo.radioGroup.preview")).addOption("nightly", ui.tr("demo.radioGroup.nightly"));
+        group.setSelectedKey("stable"); group.setName("demo-radio-group");
+        Table demo = localizedDemo(() -> {
+            group.optionLabel("stable", ui.tr("demo.radioGroup.stable"));
+            group.optionLabel("preview", ui.tr("demo.radioGroup.preview"));
+            group.optionLabel("nightly", ui.tr("demo.radioGroup.nightly"));
+        });
+        demo.add(group).growX(); demo.row();
+        demo.add(muted("", 11).localize("demo.radioGroup.help").wrap(true)).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table cardDemo() {
+        UiLabel copy = new UiLabel(ui, "", 13).wrap(true).localize("demo.card.copy");
+        UiButton more = new UiButton(ui, "", UiButton.Variant.GHOST).localize("demo.card.more")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.card.copy")));
+        UiWrapLayout actions = new UiWrapLayout(ui).gap(8)
+            .add(new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.card.open")
+                .onClick(() -> ui.overlays().toast(ui.tr("demo.card.opened"))))
+            .add(new UiButton(ui, "").localize("demo.card.save")
+                .onClick(() -> ui.overlays().toast(ui.tr("demo.card.saved"))));
+        UiCard card = new UiCard(ui, ui.tr("demo.card.heading")).description(ui.tr("demo.card.subtitle"))
+            .extra(more).body(copy).footer(actions);
+        card.setName("demo-card");
+        Table demo = localizedDemo(() -> card.title(ui.tr("demo.card.heading")).description(ui.tr("demo.card.subtitle")));
+        demo.add(card).growX(); return demo;
+    }
+
+    private Table collapseDemo() {
+        UiCollapse collapse = new UiCollapse(ui).multiple(false)
+            .addPane("features", ui.tr("demo.collapse.features"), new UiLabel(ui, "", 13).wrap(true).localize("demo.collapse.featuresCopy"), true)
+            .addPane("keyboard", ui.tr("demo.collapse.keyboard"), new UiLabel(ui, "", 13).wrap(true).localize("demo.collapse.keyboardCopy"));
+        collapse.setName("demo-collapse");
+        Table demo = localizedDemo(() -> {
+            collapse.paneTitle("features", ui.tr("demo.collapse.features"));
+            collapse.paneTitle("keyboard", ui.tr("demo.collapse.keyboard"));
+        });
+        demo.add(collapse).growX(); return demo;
+    }
+
+    private UiPanel layoutTile(String key, float padding) {
+        UiPanel tile = new UiPanel(ui).pad(padding);
+        tile.add(new UiLabel(ui, "", 12).wrap(true).localize(key)).growX().minWidth(0).left();
+        return tile;
+    }
+
+    private Table borderLayoutDemo() {
+        UiPanel rail = new UiPanel(ui).pad(6);
+        rail.add(new UiLabel(ui, "", 12).wrap(true).localize("demo.border.left")).width(38).minWidth(0);
+        UiBorderLayout layout = new UiBorderLayout(ui).gap(6)
+            .top(layoutTile("demo.border.top", 8)).bottom(layoutTile("demo.border.bottom", 8))
+            .left(rail).center(layoutTile("demo.border.center", 8));
+        layout.setName("demo-border-layout");
+        Table demo = new Table(); demo.add(layout).growX().minWidth(0).height(200); return demo;
+    }
+
+    private Table spanningGridDemo() {
+        UiGridLayout layout = new UiGridLayout(ui).columns(3).gap(8)
+            .add(layoutTile("demo.spanningGrid.full", 10), 3)
+            .add(layoutTile("demo.spanningGrid.single", 8))
+            .add(layoutTile("demo.spanningGrid.double", 8), 2);
+        layout.setName("demo-spanning-grid");
+        Table demo = new Table(); demo.add(layout).growX().minWidth(0); return demo;
+    }
+
+    private Table masonryDemo() {
+        UiMasonryLayout layout = new UiMasonryLayout(ui).minColumnWidth(140).maxColumns(3).gap(10)
+            .add(layoutTile("demo.masonry.first", 12)).add(layoutTile("demo.masonry.second", 12))
+            .add(layoutTile("demo.masonry.third", 12)).add(layoutTile("demo.masonry.fourth", 12));
+        layout.setName("demo-masonry-layout");
+        Table demo = new Table(); demo.add(layout).growX().minWidth(0); return demo;
+    }
+
+    private Table searchFieldDemo() {
+        UiLabel result = muted(ui.tr("demo.searchField.help"), 11).wrap(true);
+        UiSearchField field = new UiSearchField(ui, ui.tr("demo.searchField.placeholder"))
+            .searchText(ui.tr("input.search")).onSearch(value -> result.setText(ui.tr("demo.searchField.result", value)));
+        field.setName("demo-search-field");
+        Table demo = localizedDemo(() -> {
+            field.placeholder(ui.tr("demo.searchField.placeholder")).searchText(ui.tr("input.search"));
+            result.setText(ui.tr("demo.searchField.help"));
+        });
+        demo.defaults().minWidth(0); demo.add(field).growX(); demo.row();
+        demo.add(result).growX().left().padTop(10); return demo;
+    }
+
+    private Table avatarGroupDemo() {
+        UiAvatarGroup group = new UiAvatarGroup(ui).maxVisible(3).size(40).overlap(10)
+            .add(new UiAvatar(ui, "Lin Chen").status(UiAvatar.Status.ONLINE))
+            .add(new UiAvatar(ui, "Maya Patel").tone(UiAvatar.Tone.SUCCESS))
+            .add(new UiAvatar(ui, "Sam Lee").tone(UiAvatar.Tone.WARNING))
+            .add(new UiAvatar(ui, "Alex Kim")).add(new UiAvatar(ui, "Robin Wu"));
+        group.onOverflow(count -> ui.overlays().toast(ui.tr("demo.avatarGroup.more", count)));
+        group.setName("demo-avatar-group");
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        demo.add(group).left(); demo.row();
+        demo.add(muted("", 11).localize("demo.avatarGroup.help").wrap(true)).growX().left().padTop(12);
+        return demo;
+    }
+
+    private Table stateViewDemo() {
+        UiLabel copy = new UiLabel(ui, "", 13).wrap(true).localize("demo.stateView.body");
+        Table content = new Table(); content.add(copy).growX().minWidth(0);
+        UiStateView view = new UiStateView(ui, content);
+        view.setName("demo-state-view"); view.onRetry(() -> view.setState(UiStateView.State.CONTENT));
+        UiWrapLayout actions = new UiWrapLayout(ui).gap(6);
+        for (UiStateView.State state : UiStateView.State.values()) {
+            String key = "demo.stateView." + state.name().toLowerCase(Locale.ROOT);
+            actions.add(new UiButton(ui, "", UiButton.Variant.SECONDARY).localize(key).onClick(() -> view.setState(state)));
+        }
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        demo.add(actions).growX(); demo.row(); demo.add(view).growX().padTop(10);
+        return demo;
+    }
+
+    private Table anchorLayoutDemo() {
+        UiPanel background = layoutTile("demo.anchor.content", 12);
+        UiBadge left = new UiBadge(ui, "TOP", UiBadge.Tone.ACCENT);
+        UiBadge right = new UiBadge(ui, "LIVE", UiBadge.Tone.SUCCESS);
+        UiAnchorLayout layout = new UiAnchorLayout(ui).pad(8).add(background).anchors(background, 0, 0, 1, 1)
+            .add(left).anchors(left, 0, 1, 0, 1).align(left, Align.topLeft)
+            .add(right).anchors(right, 1, 1, 1, 1).align(right, Align.topRight);
+        layout.setName("demo-anchor-layout");
+        Table demo = new Table(); demo.add(layout).growX().minWidth(0).height(160); return demo;
+    }
+
+    private Table constrainedBoxDemo() {
+        UiConstrainedBox box = new UiConstrainedBox(ui).maxWidth(280).pad(8)
+            .actor(layoutTile("demo.constrained.content", 12));
+        box.setName("demo-constrained-box");
+        // The outer cell expands; the box's own maximum keeps the copy readable.
+        Table demo = new Table(); demo.add(box).growX().minWidth(0); return demo;
+    }
+
+    private Table deckLayoutDemo() {
+        UiTextField draft = new UiTextField(ui, ui.tr("demo.deck.placeholder"));
+        draft.setName("demo-deck-draft");
+        Table editorPage = new Table(); editorPage.add(draft).growX().minWidth(0);
+        Table preview = new Table();
+        preview.add(new UiLabel(ui, "", 13).wrap(true).localize("demo.deck.preview")).growX().minWidth(0);
+        UiDeckLayout deck = new UiDeckLayout(ui).pad(10).add("draft", editorPage)
+            .add("preview", preview);
+        deck.setName("demo-deck-layout");
+        UiWrapLayout actions = new UiWrapLayout(ui).gap(8)
+            .add(new UiButton(ui, "").localize("demo.deck.draft").onClick(() -> deck.show("draft")))
+            .add(new UiButton(ui, "").localize("demo.deck.previewButton").onClick(() -> deck.show("preview")));
+        Table demo = localizedDemo(() -> draft.placeholder(ui.tr("demo.deck.placeholder")));
+        demo.defaults().minWidth(0); demo.add(actions).growX(); demo.row();
+        demo.add(deck).growX().padTop(10); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.deck.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table passwordFieldDemo() {
+        UiPasswordField field = new UiPasswordField(ui, ui.tr("demo.passwordField.placeholder"))
+            .text("Demo-password-123").onSubmit(() -> ui.overlays().toast(ui.tr("demo.passwordField.submitted")));
+        field.setName("demo-password-field");
+        Table demo = localizedDemo(() -> field.placeholder(ui.tr("demo.passwordField.placeholder")));
+        demo.defaults().minWidth(0); demo.add(field).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.passwordField.help")).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table virtualListDemo() {
+        List<Integer> records = new ArrayList<Integer>(10000);
+        for (int index = 1; index <= 10000; index++) records.add(index);
+        UiVirtualList<Integer> list = new UiVirtualList<Integer>(ui, 38,
+            () -> new UiButton(ui, "", UiButton.Variant.GHOST), (actor, index) -> {
+                UiButton row = (UiButton)actor;
+                row.setText(ui.tr("demo.virtualList.item", index));
+                row.onClick(() -> ui.overlays().toast(ui.tr("demo.virtualList.selected", index)));
+            }).items(records);
+        list.setName("demo-virtual-list");
+        UiLabel status = muted("", 11).wrap(true);
+        Table demo = new Table() {
+            private int rowCount = -1;
+            private Locale locale;
+            @Override public void act(float delta) {
+                super.act(delta);
+                Locale next = ui.localization().getLocale();
+                if (rowCount != list.getInstantiatedRowCount() || !next.equals(locale)) {
+                    rowCount = list.getInstantiatedRowCount(); locale = next;
+                    status.setText(ui.tr("demo.virtualList.status", records.size(), rowCount));
+                }
+            }
+        };
+        UiWrapLayout actions = new UiWrapLayout(ui).gap(6)
+            .add(new UiButton(ui, "").localize("demo.virtualList.first").onClick(() -> list.scrollToIndex(0)))
+            .add(new UiButton(ui, "").localize("demo.virtualList.middle").onClick(() -> list.scrollToIndex(4999)))
+            .add(new UiButton(ui, "").localize("demo.virtualList.last").onClick(() -> list.scrollToIndex(9999)));
+        demo.defaults().minWidth(0); demo.add(actions).growX(); demo.row();
+        demo.add(list).growX().height(220 * Math.max(1, ui.fonts().getScaleMultiplier())).padTop(8); demo.row();
+        demo.add(status).growX().left().padTop(8);
+        // Refresh pooled captions once per language switch, preserving scroll position.
+        Table localized = localizedDemo(list::refresh);
+        localized.add(demo).growX().minWidth(0); return localized;
+    }
+
+    private Table responsiveLayoutDemo() {
+        UiTextField compactDraft = new UiTextField(ui, ui.tr("demo.responsiveLayout.placeholder"));
+        compactDraft.setName("demo-responsive-compact-draft");
+        UiTextField wideDraft = new UiTextField(ui, ui.tr("demo.responsiveLayout.placeholder"));
+        wideDraft.setName("demo-responsive-wide-draft");
+        Table compactPage = new Table(); compactPage.defaults().minWidth(0);
+        compactPage.add(muted("", 12).wrap(true).localize("demo.responsiveLayout.compact")).growX().left(); compactPage.row();
+        compactPage.add(compactDraft).growX().padTop(8);
+        Table editor = new Table(); editor.add(wideDraft).growX().minWidth(0);
+        UiBorderLayout widePage = new UiBorderLayout(ui).gap(10)
+            .left(layoutTile("demo.responsiveLayout.wide", 8)).center(editor);
+        UiResponsiveLayout layout = new UiResponsiveLayout(ui)
+            .add("compact", 0, compactPage).add("wide", 420, widePage);
+        layout.setName("demo-responsive-layout");
+        Table demo = localizedDemo(() -> {
+            compactDraft.placeholder(ui.tr("demo.responsiveLayout.placeholder"));
+            wideDraft.placeholder(ui.tr("demo.responsiveLayout.placeholder"));
+        });
+        demo.defaults().minWidth(0); demo.add(layout).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.responsiveLayout.help")).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table uniformGridDemo() {
+        UiUniformGrid grid = new UiUniformGrid(ui, 3).gap(8);
+        grid.setName("demo-uniform-grid");
+        for (int value = 1; value <= 6; value++) {
+            final int slot = value;
+            grid.add(new UiButton(ui, String.format(Locale.ROOT, "%02d", slot), UiButton.Variant.SECONDARY)
+                .onClick(() -> ui.overlays().toast(ui.tr("demo.uniformGrid.selected", slot))));
+        }
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        demo.add(grid).growX().height(128 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.uniformGrid.help")).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table multiSelectDemo() {
+        UiMultiSelect select = new UiMultiSelect(ui,
+            new UiMultiSelect.Option("windows", "Windows"), new UiMultiSelect.Option("linux", "Linux"),
+            new UiMultiSelect.Option("macos", "macOS"), new UiMultiSelect.Option("android", "Android"),
+            new UiMultiSelect.Option("ios", "iOS"), new UiMultiSelect.Option("web", "Web", true))
+            .selectedKeys("windows").onChange(keys -> ui.overlays().toast(ui.tr("demo.multiSelect.changed", String.join(", ", keys))));
+        select.setName("demo-multi-select");
+        Table demo = new Table(); demo.defaults().minWidth(0); demo.add(select).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.multiSelect.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table virtualGridDemo() {
+        final UiVirtualGrid<Integer> grid = new UiVirtualGrid<Integer>(ui, 60,
+            () -> new UiButton(ui, "", UiButton.Variant.SECONDARY), (actor, value) -> {
+                UiButton button = (UiButton)actor;
+                button.setText(ui.tr("demo.virtualGrid.item", value));
+                button.onClick(() -> ui.overlays().toast(ui.tr("demo.virtualGrid.selected", value)));
+            }).autoColumns(120).gap(8);
+        grid.setName("demo-virtual-grid");
+        List<Integer> records = new ArrayList<Integer>(10000); for (int i = 0; i < 10000; i++) records.add(i);
+        grid.items(records);
+        UiLabel status = muted("", 11).wrap(true);
+        Table demo = new Table() {
+            private String locale;
+            private int columns = -1, retained = -1;
+            @Override public void act(float delta) {
+                super.act(delta);
+                String language = ui.localization().getLocale().toLanguageTag();
+                if (!language.equals(locale)) { locale = language; grid.refresh(); columns = -1; }
+                int currentColumns = grid.getColumnCount(), currentRetained = grid.getInstantiatedCellCount();
+                if (columns != currentColumns || retained != currentRetained) {
+                    columns = currentColumns; retained = currentRetained;
+                    status.setText(ui.tr("demo.virtualGrid.status", grid.getItemCount(), columns, retained));
+                }
+            }
+        };
+        demo.defaults().minWidth(0); demo.add(grid).growX().height(220 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        UiButtonBar actions = new UiButtonBar(ui).equalWidth(true);
+        actions.add(new UiButton(ui, "").localize("demo.virtualList.first").onClick(() -> grid.scrollToIndex(0)))
+            .add(new UiButton(ui, "").localize("demo.virtualList.middle").onClick(() -> grid.scrollToIndex(5000, true)))
+            .add(new UiButton(ui, "").localize("demo.virtualList.last").onClick(() -> grid.scrollToIndex(9999)));
+        demo.add(actions).growX().padTop(10); demo.row(); demo.add(status).growX().left().padTop(8); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.virtualGrid.help")).growX().left().padTop(8); return demo;
+    }
+
+    private Table multiSplitDemo() {
+        UiButton files = new UiButton(ui, "", UiButton.Variant.SECONDARY).localize("demo.multiSplit.first")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.multiSplit.first")));
+        UiTextField editor = new UiTextField(ui).placeholder(ui.tr("demo.multiSplit.editor"));
+        Table editorPane = new Table(); editorPane.add(editor).growX().minWidth(0);
+        UiButton details = new UiButton(ui, "", UiButton.Variant.SECONDARY).localize("demo.multiSplit.last")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.multiSplit.last")));
+        UiMultiSplitPane split = new UiMultiSplitPane(ui).dividerSize(10).add(files, 1).add(editorPane, 3).add(details, 1)
+            .minimum(files, 32).minimum(editorPane, 36).minimum(details, 32);
+        split.setName("demo-multi-split");
+        Table demo = localizedDemo(() -> editor.placeholder(ui.tr("demo.multiSplit.editor"))); demo.defaults().minWidth(0);
+        demo.add(split).growX().height(180 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        demo.add(new UiButton(ui, "").localize("demo.multiSplit.orientation").onClick(() -> split.orientation(
+            split.getOrientation() == UiMultiSplitPane.Orientation.HORIZONTAL ? UiMultiSplitPane.Orientation.VERTICAL : UiMultiSplitPane.Orientation.HORIZONTAL)))
+            .growX().padTop(10); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.multiSplit.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table weightedGridDemo() {
+        UiWeightedGrid grid = new UiWeightedGrid(ui, 2, 3).gap(8).columnWeight(0, 2).rowWeight(0, 0).rowWeight(1, 1).rowWeight(2, 1);
+        grid.setName("demo-weighted-grid");
+        grid.add(weightedGridAction("demo.weightedGrid.header"), 0, 0, 2, 1)
+            .add(weightedGridAction("demo.weightedGrid.main"), 0, 1, 1, 2)
+            .add(weightedGridAction("demo.weightedGrid.top"), 1, 1).add(weightedGridAction("demo.weightedGrid.bottom"), 1, 2);
+        Table demo = new Table(); demo.defaults().minWidth(0); demo.add(grid).growX().height(208 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.weightedGrid.help")).growX().left().padTop(10); return demo;
+    }
+    private UiButton weightedGridAction(String key) {
+        return new UiButton(ui, "", UiButton.Variant.SECONDARY).localize(key)
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.weightedGrid.selected", ui.tr(key))));
+    }
+
+    private Table calendarDemo() {
+        UiCalendar calendar = new UiCalendar(ui, new UiDateTime(2026, 12, 6, 0, 0))
+            .selectedRange(new UiDateTime(2026, 12, 8, 0, 0), new UiDateTime(2026, 12, 14, 0, 0));
+        calendar.setName("demo-calendar");
+        calendar.onChange(date -> ui.overlays().toast(ui.tr("demo.calendar.selected", date)));
+        Table demo = new Table(); demo.defaults().minWidth(0); demo.add(calendar).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.calendar.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table dateRangeDemo() {
+        UiDateRangePicker picker = new UiDateRangePicker(ui)
+            .value(new UiDateTime(2026, 12, 8, 0, 0), new UiDateTime(2026, 12, 14, 0, 0));
+        picker.setName("demo-date-range-picker");
+        picker.onChange(value -> ui.overlays().toast(ui.tr("demo.dateRange.selected", value)));
+        Table demo = new Table(); demo.defaults().minWidth(0); demo.add(picker).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.dateRange.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table dockLayoutDemo() {
+        UiDockLayout dock = new UiDockLayout(ui).gap(6); dock.setName("demo-dock-layout");
+        UiButton tools = new UiButton(ui, "").localize("demo.dock.tools"), status = new UiButton(ui, "", UiButton.Variant.GHOST).localize("demo.dock.status");
+        UiButton files = new UiButton(ui, "").fontSize(12).contentPadding(4).localize("demo.dock.side");
+        UiTextArea editor = new UiTextArea(ui).wrap(true); editor.setText(ui.tr("demo.dock.editor"));
+        Table body = new Table(); body.add(editor).grow().minSize(0);
+        dock.add(tools, UiDockLayout.Edge.TOP).add(status, UiDockLayout.Edge.BOTTOM)
+            .add(new UiConstrainedBox(ui, files).width(56), UiDockLayout.Edge.LEFT).add(body);
+        tools.onClick(() -> ui.overlays().toast(ui.tr("demo.dock.tools")));
+        Table demo = new Table(); demo.defaults().minWidth(0); demo.add(dock).growX().height(260 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.dock.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table scaleBoxDemo() {
+        UiPanel canvas = new UiPanel(ui).pad(16); canvas.add(new UiLabel(ui, "400 × 220", 22).medium()).growX().center(); canvas.row();
+        canvas.add(new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.scaleBox.action")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.scaleBox.clicked")))).padTop(18);
+        UiScaleBox scale = new UiScaleBox(ui, canvas).contentSize(400, 220).pad(4); scale.setName("demo-scale-box");
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        demo.add(new UiButton(ui, "").localize("demo.scaleBox.mode").onClick(() -> scale.mode(scale.getMode() == UiScaleBox.Mode.FIT ? UiScaleBox.Mode.FILL : UiScaleBox.Mode.FIT))).growX(); demo.row();
+        demo.add(scale).growX().height(200).padTop(8); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.scaleBox.help")).growX().left().padTop(10); return demo;
+    }
+
+    private Table commandPaletteDemo() {
+        UiCommandPalette palette = new UiCommandPalette(ui);
+        palette.setName("demo-command-palette");
+        Table demo = localizedDemo(() -> palette.commands(galleryCommands()));
+        palette.commands(galleryCommands());
+        demo.defaults().minWidth(0);
+        demo.add(palette).growX().height(250 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.commandPalette.help")).growX().left().padTop(10);
+        return demo;
+    }
+
+    private List<UiCommandPalette.Command> galleryCommands() {
+        List<UiCommandPalette.Command> commands = new ArrayList<UiCommandPalette.Command>();
+        commands.add(UiCommandPalette.Command.action("new", ui.tr("demo.commandPalette.new"),
+            () -> ui.overlays().toast(ui.tr("demo.commandPalette.new"))).group(ui.tr("demo.commandPalette.project")).keywords("new", "create", "新建"));
+        commands.add(UiCommandPalette.Command.action("save", ui.tr("demo.commandPalette.save"),
+            () -> ui.overlays().toast(ui.tr("demo.commandPalette.save"))).group(ui.tr("demo.commandPalette.project")).keywords("save", "保存"));
+        commands.add(UiCommandPalette.Command.action("theme", ui.tr("demo.commandPalette.theme"),
+            () -> { ui.setTheme(ui.theme().dark ? UiTheme.light() : UiTheme.dark()); savePreferences(); })
+            .group(ui.tr("demo.commandPalette.view")).keywords("theme", "dark", "主题"));
+        commands.add(UiCommandPalette.Command.action("locked", ui.tr("demo.commandPalette.locked"), () -> {})
+            .group(ui.tr("demo.commandPalette.project")).disabled(true));
+        return commands;
+    }
+
+    private UiCascader.Node[] galleryCascaderNodes() {
+        return new UiCascader.Node[]{
+            new UiCascader.Node("desktop", ui.tr("demo.cascader.desktop"),
+                new UiCascader.Node("windows", "Windows"), new UiCascader.Node("linux", "Linux"), new UiCascader.Node("macos", "macOS")),
+            new UiCascader.Node("mobile", ui.tr("demo.cascader.mobile"),
+                new UiCascader.Node("android", "Android"), new UiCascader.Node("ios", "iOS"))};
+    }
+
+    private Table cascaderDemo() {
+        UiCascader cascader = new UiCascader(ui, galleryCascaderNodes())
+            .onChange(node -> ui.overlays().toast(node == null ? ui.tr("demo.cascader.cleared") : node.getLabel()));
+        cascader.setName("demo-cascader");
+        Table demo = localizedDemo(() -> cascader.items(galleryCascaderNodes()));
+        demo.defaults().minWidth(0); demo.add(cascader).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.cascader.help")).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table buttonBarDemo() {
+        UiButtonBar bar = new UiButtonBar(ui).equalWidth(true).gap(8);
+        bar.setName("demo-button-bar");
+        bar.add(new UiButton(ui, "", UiButton.Variant.GHOST).localize("demo.buttonBar.cancel")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.buttonBar.cancel"))));
+        bar.add(new UiButton(ui, "", UiButton.Variant.SECONDARY).localize("demo.buttonBar.draft")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.buttonBar.draft"))));
+        bar.add(new UiButton(ui, "", UiButton.Variant.PRIMARY).localize("demo.buttonBar.publish")
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.buttonBar.publish"))));
+        Table demo = new Table(); demo.defaults().minWidth(0); demo.add(bar).growX(); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.buttonBar.help")).growX().left().padTop(10);
+        return demo;
+    }
+
+    private Table radialLayoutDemo() {
+        UiRadialLayout radial = new UiRadialLayout(ui).startAngle(90).pad(8);
+        radial.setName("demo-radial-layout");
+        UiIcon[] icons = {UiIcon.PLUS, UiIcon.SEARCH, UiIcon.FOLDER, UiIcon.CHECK};
+        for (UiIcon icon : icons) radial.add(new UiButton(ui, "", UiButton.Variant.SECONDARY).icon(icon)
+            .onClick(() -> ui.overlays().toast(ui.tr("demo.radialLayout.selected"))));
+        Table demo = new Table(); demo.defaults().minWidth(0);
+        demo.add(radial).growX().height(200 * Math.max(1, ui.fonts().getScaleMultiplier())); demo.row();
+        demo.add(muted("", 11).wrap(true).localize("demo.radialLayout.help")).growX().left().padTop(10);
         return demo;
     }
 
@@ -687,12 +1282,9 @@ public final class ComponentGallery extends Table implements Disposable {
     private Table ratingDemo() {
         Table demo = new Table(); demo.defaults().minWidth(0); demo.left();
         UiRating rating = new UiRating(ui).halfSteps(true).value(3.5f);
-        UiLabel value = new UiLabel(ui, "", 12) {
-            @Override public void act(float delta) { setText(ui.tr("rating.value", rating.getValue(), rating.getStarCount())); super.act(delta); }
-        }.wrap(true);
+        RatingValue value = new RatingValue(rating);
         rating.setName("demo-rating"); rating.accessibleName(ui.tr("demo.rating.title"));
-        rating.onChange(next -> value.text(ui.tr("rating.value", next, rating.getStarCount())));
-        value.text(ui.tr("rating.value", rating.getValue(), rating.getStarCount()));
+        rating.onChange(next -> value.refresh());
         demo.add(rating).growX().height(rating.getPrefHeight()); demo.row();
         demo.add(value).growX().left().padTop(8); demo.row();
         demo.add(new UiLabel(ui, "", 11).localize("demo.rating.help").wrap(true)).growX().left().padTop(8);
@@ -875,7 +1467,8 @@ public final class ComponentGallery extends Table implements Disposable {
     private Table filePickerDemo() {
         Table demo = new Table();
         demo.add(new UiLabel(ui, "Project location", 11).medium()).growX().left().padBottom(7); demo.row();
-        UiFilePicker picker = new UiFilePicker(ui);
+        UiFilePicker picker = new UiFilePicker(ui).readExecutor(fileReadExecutor);
+        filePickerPreview = picker;
         picker.setName("demo-file-picker");
         demo.add(picker).growX().minWidth(0).height(phone() ? 44 : 35); demo.row();
         demo.add(muted("Choose a file or switch to directory mode.", 10)).left().padTop(8);
@@ -1107,6 +1700,34 @@ public final class ComponentGallery extends Table implements Disposable {
     }
     private void buildLayouts(Table body) {
         pageHeading(body, "Layouts", "Flexible surfaces for tools, dashboards and workspaces.", "Resizable");
+        body.add(demoCard(new Demo("Multiple split panes", "", "Data display", UiIcon.LAYOUT, this::multiSplitDemo,
+            "new UiMultiSplitPane(ui).add(files, 1).add(editor, 3).add(details, 1)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Weighted grid", "", "Data display", UiIcon.GRID, this::weightedGridDemo,
+            "new UiWeightedGrid(ui, 2, 3).add(header, 0, 0, 2, 1).add(main, 0, 1, 1, 2)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Dock layout", "", "Data display", UiIcon.LAYOUT, this::dockLayoutDemo,
+            "new UiDockLayout(ui).add(tools, UiDockLayout.Edge.TOP).add(content)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Scale box", "", "Data display", UiIcon.LAYOUT, this::scaleBoxDemo,
+            "new UiScaleBox(ui, canvas).contentSize(400, 220)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Button bar", "", "Data display", UiIcon.LAYOUT, this::buttonBarDemo,
+            "new UiButtonBar(ui).equalWidth(true).add(cancel).add(save)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Radial layout", "", "Data display", UiIcon.LAYOUT, this::radialLayoutDemo,
+            "new UiRadialLayout(ui).startAngle(90).add(action)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Responsive layout", "", "Data display", UiIcon.LAYOUT, this::responsiveLayoutDemo,
+            "new UiResponsiveLayout(ui).add(\"compact\", 0, compact).add(\"wide\", 420, wide)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Uniform grid", "", "Data display", UiIcon.GRID, this::uniformGridDemo,
+            "new UiUniformGrid(ui, 3).gap(8).add(first).add(second)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Anchor layout", "", "Data display", UiIcon.LAYOUT, this::anchorLayoutDemo,
+            "new UiAnchorLayout(ui).add(content).anchors(content, 0, 0, 1, 1)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Constrained box", "", "Data display", UiIcon.LAYOUT, this::constrainedBoxDemo,
+            "new UiConstrainedBox(ui).maxWidth(280).actor(content)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Deck layout", "", "Data display", UiIcon.LAYOUT, this::deckLayoutDemo,
+            "new UiDeckLayout(ui).add(\"draft\", draft).add(\"preview\", preview)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Border layout", "", "Data display", UiIcon.LAYOUT, this::borderLayoutDemo,
+            "new UiBorderLayout(ui).top(toolbar).left(sidebar).center(content)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Spanning grid", "", "Data display", UiIcon.GRID, this::spanningGridDemo,
+            "new UiGridLayout(ui).columns(3).add(header, 3).add(first).add(second, 2)"))).growX().minWidth(0).padBottom(20); body.row();
+        body.add(demoCard(new Demo("Masonry layout", "", "Data display", UiIcon.LAYOUT, this::masonryDemo,
+            "new UiMasonryLayout(ui).minColumnWidth(140).maxColumns(3).add(card)"))).growX().minWidth(0).padBottom(20); body.row();
         body.add(demoCard(new Demo("Responsive grid", "", "Data display", UiIcon.GRID, this::responsiveGridDemo,
             "new UiResponsiveGrid(ui).minColumnWidth(150).maxColumns(3).gap(12)"))).growX().minWidth(0).padBottom(20); body.row();
         body.add(demoCard(new Demo("Wrapping layout", "", "Data display", UiIcon.LAYOUT, this::wrappingDemo,
@@ -1710,20 +2331,83 @@ public final class ComponentGallery extends Table implements Disposable {
             }
         };
         bar.pad(0, phone() ? 16 : 24, 0, phone() ? 16 : 24); bar.add(new StatusDot()).size(6).padRight(7); bar.add(muted("All systems ready", 10)); bar.add().growX();
-        bar.add(muted(phone() ? "GdxUI 1.0" : "libGDX 1.14    /    GdxUI 1.0", 10)); return bar;
+        bar.add(muted(phone() ? "GdxUI 1.2.0" : "libGDX 1.14    /    GdxUI 1.2.0", 10)); return bar;
     }
     private UiLabel muted(String text, float size) { return new UiLabel(ui, text, size).color(ui.theme().muted); }
     private boolean phone() { return ui.stage().getWidth() > 0 && ui.stage().getWidth() < 640; }
     private UiLabel sectionLabel(String text) { return muted(text, 9).medium(); }
     @Override public void act(float delta) {
-        super.act(delta);
         boolean nextCompact = ui.stage().getWidth() < 1030, nextSingle = ui.stage().getWidth() - (nextCompact ? 0 : 224) < 780;
         if (nextCompact != compact || phoneLayout != phone()) { compact = nextCompact; singleColumn = nextSingle; buildShell(); }
         else if (singleColumn != nextSingle) { singleColumn = nextSingle; rebuildPage(); }
+        super.act(delta);
+        createVisiblePreviews();
     }
     public String getSelectedPage() { return selectedPage; }
     public UiCodeEditor getCodeEditor() { return editor; }
-    @Override public void dispose() { if (editor != null) editor.dispose(); }
+    @Override public void dispose() {
+        if (filePickerPreview != null) { filePickerPreview.close(); filePickerPreview = null; }
+        if (editor != null) editor.dispose();
+        activePreviews.clear(); componentDemos = null;
+    }
+
+    private void createVisiblePreviews() {
+        if (getStage() == null || currentScroll == null || activePreviews.isEmpty()) return;
+        for (Actor ancestor = this; ancestor != null; ancestor = ancestor.getParent()) if (!ancestor.isVisible()) return;
+        validate(); currentScroll.validate();
+        float scrollX = currentScroll.getVisualScrollX(), scrollY = currentScroll.getVisualScrollY();
+        float width = currentScroll.getWidth(), height = currentScroll.getHeight(), contentHeight = currentBody.getHeight();
+        if (!lazyScanRequested && scrollX == lazyScrollX && scrollY == lazyScrollY && width == lazyWidth && height == lazyHeight && contentHeight == lazyContentHeight) return;
+        lazyScrollX = scrollX; lazyScrollY = scrollY; lazyWidth = width; lazyHeight = height; lazyContentHeight = contentHeight; lazyScanRequested = false;
+        int created = 0;
+        // Only delay previews that have never been built. Existing previews keep
+        // their normal Scene2D act/actions, including while scrolled off screen.
+        for (PreviewSlot preview : activePreviews) {
+            if (preview.content != null || preview.getStage() != getStage()) continue;
+            preview.localToAscendantCoordinates(currentScroll, previewPosition.set(0, 0));
+            if (previewPosition.y + preview.getHeight() < -48 || previewPosition.y > height + 48
+                || previewPosition.x + preview.getWidth() < -48 || previewPosition.x > width + 48) continue;
+            preview.ensureCreated();
+            lazyScanRequested = true;
+            if (++created == 2) break;
+        }
+    }
+
+    private final class PreviewSlot extends Table {
+        final Demo demo;
+        final float placeholderHeight;
+        Table content;
+        PreviewSlot(Demo demo, float placeholderHeight) {
+            this.demo = demo; this.placeholderHeight = placeholderHeight;
+            setTouchable(Touchable.childrenOnly);
+        }
+        void ensureCreated() {
+            if (content != null) return;
+            Table created = demo.factory.create();
+            if (created == null) throw new IllegalStateException("Demo returned no preview: " + demo.title);
+            content = created; add(content).grow().minWidth(0); previewBuildCount++;
+            invalidateHierarchy(); ui.requestRendering();
+        }
+        @Override public float getPrefHeight() { return content == null ? placeholderHeight : super.getPrefHeight(); }
+        @Override public float getPrefWidth() { return content == null ? 0 : super.getPrefWidth(); }
+    }
+
+    private final class RatingValue extends UiLabel {
+        final UiRating rating;
+        private float previousValue = Float.NaN;
+        private int previousStars = -1;
+        private Locale previousLocale;
+        private String previousTemplate;
+        RatingValue(UiRating rating) { super(ComponentGallery.this.ui, "", 12); this.rating = rating; wrap(true); refresh(); }
+        void refresh() {
+            float nextValue = rating.getValue(); int nextStars = rating.getStarCount();
+            Locale locale = ui.localization().getLocale(); String template = ui.tr("rating.value");
+            if (nextValue == previousValue && nextStars == previousStars && locale.equals(previousLocale) && template.equals(previousTemplate)) return;
+            previousValue = nextValue; previousStars = nextStars; previousLocale = locale; previousTemplate = template;
+            setText(ui.tr("rating.value", nextValue, nextStars)); ratingFormatCount++;
+        }
+        @Override public void act(float delta) { refresh(); super.act(delta); }
+    }
 
     private final class NavigationItem extends UiControl {
         final String title, suffix; final UiIcon icon;
@@ -1740,16 +2424,34 @@ public final class ComponentGallery extends Table implements Disposable {
     }
     private final class CodeStrip extends UiControl {
         final String code;
-        CodeStrip(String code) { super(ComponentGallery.this.ui); this.code = code; onClick(() -> { Gdx.app.getClipboard().setContents(code); ui.overlays().toast("Code copied to clipboard"); }); }
+        final int[] boundaries;
+        private String fitted;
+        private float fittedWidth = Float.NaN;
+        private long fittedGeneration = Long.MIN_VALUE;
+        CodeStrip(String code) { super(ComponentGallery.this.ui); this.code = code; boundaries = UiTextBoundary.boundaries(code); onClick(() -> { Gdx.app.getClipboard().setContents(code); ui.overlays().toast("Code copied to clipboard"); }); }
+        private String fittedCode() {
+            float width = Math.max(0, getWidth() - 65);
+            long generation = ui.fonts().textGeneration(code);
+            if (fitted != null && fittedWidth == width && fittedGeneration == generation) return fitted;
+            codeFitBuildCount++; fittedWidth = width; fittedGeneration = generation;
+            if (ui.fonts().monoWidth(null, code, 10) <= width) return fitted = code;
+            String suffix = "...";
+            if (ui.fonts().monoWidth(null, suffix, 10) > width) return fitted = "";
+            int low = 0, high = boundaries.length - 1;
+            while (low < high) {
+                int middle = (low + high + 1) >>> 1;
+                String candidate = code.substring(0, boundaries[middle]) + suffix;
+                if (ui.fonts().monoWidth(null, candidate, 10) <= width) low = middle;
+                else high = middle - 1;
+            }
+            return fitted = code.substring(0, boundaries[low]) + suffix;
+        }
         @Override public void draw(Batch batch, float parentAlpha) {
             float alpha = parentAlpha * getColor().a;
             ui.renderer().roundRect(batch, getX() + 1, getY() + 1, getWidth() - 2, getHeight() - 1, 10, ui.theme().surfaceAlt, alpha);
             ui.renderer().rect(batch, getX() + 1, getY() + 15, getWidth() - 2, getHeight() - 15, ui.theme().surfaceAlt, alpha);
             ui.renderer().line(batch, getX(), getY() + getHeight(), getX() + getWidth(), getY() + getHeight(), 1, ui.theme().border, alpha * .7f);
-            String visible = code;
-            while (!visible.isEmpty() && ui.fonts().monoWidth(visible, 10) > getWidth() - 65)
-                visible = visible.substring(0, com.lzt841.gdxui.text.UiTextBoundary.previous(visible, visible.length()));
-            if (!visible.equals(code) && visible.length() > 3) visible = visible.substring(0, visible.length() - 3) + "...";
+            String visible = fittedCode();
             ui.fonts().drawMono(batch, visible, getX() + 19, getY() + 24, 10, ui.theme().muted, alpha);
             ui.renderer().icon(batch, UiIcon.COPY, getX() + getWidth() - 32, getY() + 13, 13, isHovered() ? ui.theme().accent : ui.theme().subtle, alpha);
             drawFocus(batch, alpha, 8);
@@ -1788,6 +2490,9 @@ public final class ComponentGallery extends Table implements Disposable {
     private interface DemoFactory { Table create(); }
     private static final class Demo {
         final String title, description, category, code; final UiIcon icon; final DemoFactory factory;
+        Table card;
+        PreviewSlot preview;
+        String searchText, searchTitle, searchDescription;
         Demo(String title, String description, String category, UiIcon icon, DemoFactory factory, String code) {
             this.title = title; this.description = description; this.category = category; this.icon = icon; this.factory = factory; this.code = code;
         }

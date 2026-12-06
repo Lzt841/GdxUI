@@ -1,0 +1,136 @@
+// Runs one first-use workload in a fresh JVM and a real desktop GL context.
+// -PstartupScene=gallery|text|cjk|emoji|shadow|empty
+// -PstartupLabel=before/after retains separate reports and framebuffer captures.
+// :lwjgl3:startupPerformanceQaRepeated -PstartupScene=cjk -PstartupRepeats=5
+// :lwjgl3:startupPerformanceQaMatrixRepeated -PstartupRepeats=3
+// Repeat tasks always use separate, serial JVMs and retain every individual report.
+// -PstartupCpu=false deliberately exercises the unavailable-CPU diagnostic path.
+// -PstartupBaseline=path prepends saved classes for the same first-use workload.
+// -PstartupJfr=true records diagnostic stacks separately from acceptance timings
+// (JDK 11+); -PstartupJfrSettings=path optionally selects a custom .jfc template.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/startup-performance-qa')
+    def compileQa = desktop.tasks.register('compileStartupPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/StartupPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def scenes = ['gallery', 'text', 'cjk', 'emoji', 'shadow', 'empty']
+    def label = (gradle.rootProject.findProperty('startupLabel') ?: 'current').toString()
+    def width = (gradle.rootProject.findProperty('startupWidth') ?: '1440').toString()
+    def height = (gradle.rootProject.findProperty('startupHeight') ?: '900').toString()
+    int repeats
+    try { repeats = Integer.parseInt((gradle.rootProject.findProperty('startupRepeats') ?: '3').toString()) }
+    catch (NumberFormatException invalid) { throw new GradleException('startupRepeats must be an integer from 1 to 30', invalid) }
+    if (repeats < 1 || repeats > 30) throw new GradleException('startupRepeats must be from 1 to 30')
+    def probeDirectory = { String scene, int repeat ->
+        def directory = repeat == 0 ? label : "${label}/repeat-${String.format('%03d', repeat)}"
+        gradle.rootProject.file("build/visual-qa/startup-performance/${directory}/${scene}-${width}x${height}")
+    }
+    def registerProbe = { String name, String scene, int repeat ->
+        desktop.tasks.register(name, JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            if (gradle.rootProject.hasProperty('startupBaseline')) {
+                classpath = desktop.files(gradle.rootProject.file(gradle.rootProject.property('startupBaseline'))) + classpath
+            }
+            mainClass.set('StartupPerformanceQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            maxHeapSize = '384m'
+            jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+            args scene, width, height, probeDirectory(scene, repeat).absolutePath
+            if ((gradle.rootProject.findProperty('startupJfr') ?: 'false').toString().toBoolean()) {
+                def directory = probeDirectory(scene, repeat)
+                def settings = gradle.rootProject.hasProperty('startupJfrSettings')
+                    ? gradle.rootProject.file(gradle.rootProject.property('startupJfrSettings')).absolutePath.replace('\\', '/') : 'profile'
+                jvmArgs "-XX:StartFlightRecording=filename=${new File(directory, 'startup.jfr').absolutePath.replace('\\', '/')},settings=${settings},dumponexit=true,maxsize=64m",
+                    '-XX:FlightRecorderOptions=stackdepth=128'
+                doFirst { directory.mkdirs() }
+            }
+            if (repeat > 0) {
+                systemProperty 'gdxui.qa.startup.repeat', repeat.toString()
+                systemProperty 'gdxui.qa.startup.repeats', repeats.toString()
+            }
+            if (gradle.rootProject.hasProperty('startupCpu'))
+                systemProperty 'gdxui.qa.startup.cpu', gradle.rootProject.property('startupCpu').toString()
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+            description = "Actual-GL first-use ${scene}: inclusive wall/thread CPU phases, font-provider calls and first/settled frames."
+        }
+    }
+    def selected = (gradle.rootProject.findProperty('startupScene') ?: 'gallery').toString()
+    if (!scenes.contains(selected)) throw new GradleException("Unknown startupScene '${selected}'; expected ${scenes}")
+    registerProbe('startupPerformanceQa', selected, 0)
+    scenes.each { scene -> registerProbe("startupPerformanceQa${scene.capitalize()}", scene, 0) }
+
+    // Rotate scene order across rounds. Each process is still exposed to warm OS,
+    // filesystem and driver caches; rotating does not establish cold-start control.
+    def repeated = []
+    def previous
+    def previousByScene = [:]
+    (1..repeats).each { int repeat ->
+        int offset = (repeat - 1) % scenes.size()
+        def order = scenes.drop(offset) + scenes.take(offset)
+        order.each { scene ->
+            def task = registerProbe("startupPerformanceQa${scene.capitalize()}Repeat${repeat}", scene, repeat)
+            if (previous != null) {
+                def preceding = previous
+                task.configure { mustRunAfter preceding }
+            }
+            if (previousByScene[scene] != null) {
+                def precedingInScene = previousByScene[scene]
+                task.configure { mustRunAfter precedingInScene }
+            }
+            previous = task
+            previousByScene[scene] = task
+            repeated.add([task: task, scene: scene, repeat: repeat, directory: probeDirectory(scene, repeat)])
+        }
+    }
+    def summarize = { List runs, String name ->
+        def summaryDirectory = gradle.rootProject.file("build/visual-qa/startup-performance/${label}")
+        summaryDirectory.mkdirs()
+        ['lifecycle', 'provider', 'frames'].each { report ->
+            StringBuilder combined = new StringBuilder()
+            String expectedHeader = null
+            runs.each { run ->
+                def source = new File(run.directory, "${report}.tsv")
+                if (!source.isFile()) throw new GradleException("Missing startup report: ${source}")
+                def lines = source.readLines('UTF-8')
+                if (lines.isEmpty()) throw new GradleException("Empty startup report: ${source}")
+                if (expectedHeader == null) {
+                    expectedHeader = lines[0]
+                    combined.append('repeat\tscene\t').append(expectedHeader).append('\n')
+                } else if (expectedHeader != lines[0]) {
+                    throw new GradleException("Incompatible startup report header: ${source}")
+                }
+                lines.drop(1).findAll { !it.isEmpty() }.each { line ->
+                    combined.append(run.repeat).append('\t').append(run.scene).append('\t').append(line).append('\n')
+                }
+            }
+            new File(summaryDirectory, "${name}-${report}.tsv").setText(combined.toString(), 'UTF-8')
+        }
+        new File(summaryDirectory, "${name}-notes.txt").setText(
+            "${runs.size()} separate JVM runs; each report row is retained, with no outlier removal.\n" +
+            'Repeat/scene order is the row order in the combined reports. No summed nested timings or inferred cold-cache claims.\n' +
+            'CPU -1 is unavailable. Current-thread CPU omits driver/GC/other worker thread CPU.\n' +
+            'Inspect individual environment.txt, first-frame.png and settled-frame.png in repeat-NNN directories.\n', 'UTF-8')
+        logger.lifecycle("Startup repeated reports: ${summaryDirectory}/${name}-*.tsv")
+    }
+    desktop.tasks.register('startupPerformanceQaRepeated') {
+        def runs = repeated.findAll { it.scene == selected }
+        dependsOn runs.collect { it.task }
+        doLast { summarize(runs, "repeat-${selected}") }
+        group = 'verification'
+        description = "${repeats} serial, separate-JVM first-use runs for ${selected}, retaining wall/CPU samples and captures."
+    }
+    desktop.tasks.register('startupPerformanceQaMatrixRepeated') {
+        dependsOn repeated.collect { it.task }
+        doLast { summarize(repeated, 'repeat-matrix') }
+        group = 'verification'
+        description = "${repeats} serial rounds across all six startup scenes, with rotated order and per-JVM reports."
+    }
+}

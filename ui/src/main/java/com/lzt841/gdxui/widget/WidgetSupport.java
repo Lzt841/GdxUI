@@ -16,7 +16,7 @@ final class WidgetSupport {
         private long generation = Long.MIN_VALUE, buildCount;
 
         String fit(UiContext ui, String text, float size, float width, boolean medium) {
-            long current = ui.fonts().generation();
+            long current = ui.fonts().textGeneration(text);
             if (generation == current && this.size == size && this.width == width && this.medium == medium
                 && (source == text || source != null && source.equals(text))) return result;
             result = ellipsis(ui, text, size, width, medium);
@@ -58,7 +58,7 @@ final class WidgetSupport {
     }
 
     private static float textWidth(UiContext ui, String text, float size, boolean medium) {
-        return medium ? ui.fonts().mediumWidth(text, size) : ui.fonts().width(text, size);
+        return medium ? ui.fonts().mediumWidth(null, text, size) : ui.fonts().width(null, text, size);
     }
 
     static boolean changed(Actor actor) {

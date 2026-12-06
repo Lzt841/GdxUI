@@ -1,0 +1,26 @@
+// Actual-GL residency, pending-batch retirement and unchanged fallback-pixel checks.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/emoji-residency-qa')
+    def compileQa = desktop.tasks.register('compileEmojiResidencyQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/EmojiResidencyQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('emojiResidencyQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('com.lzt841.gdxui.EmojiResidencyQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        maxHeapSize = '256m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+        def label = gradle.rootProject.findProperty('emojiResidencyLabel') ?: 'current'
+        args gradle.rootProject.file("build/visual-qa/emoji-residency/${label}").absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Native fallback pixels, 12,000 unknown clusters, all atlas keys, custom assets and safe bounded texture ownership.'
+    }
+}

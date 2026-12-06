@@ -1,6 +1,7 @@
 package com.lzt841.gdxui.layout;
 
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 import com.lzt841.gdxui.UiContext;
 
 /** A single horizontal or vertical flex line with weighted growth and minimum-size-aware shrinkage. */
@@ -62,7 +63,7 @@ public final class UiFlexLayout extends UiRetainedLayout {
                 crossPreferred = Math.max(crossPreferred, item.preferredWidth);
                 crossMinimum = Math.max(crossMinimum, item.minimumWidth);
                 float width = getWidth() <= 0 ? item.preferredWidth : crossSize(availableCross, item.preferredWidth, item.minimumWidth, item.maximumWidth);
-                setWidth(item, width); readHeight(item);
+                measureHeightAtWidth(item, width);
             }
             mainPreferred += horizontal ? item.preferredWidth : item.preferredHeight;
             mainMinimum += horizontal ? item.minimumWidth : item.minimumHeight;
@@ -74,7 +75,7 @@ public final class UiFlexLayout extends UiRetainedLayout {
         distribute(available, mainPreferred, mainMinimum, horizontal);
         if (horizontal) for (int i = 0; i < items.size; i++) {
             Item item = items.get(i); if (!item.visible) continue;
-            setWidth(item, item.mainSize); readHeight(item);
+            measureHeightAtWidth(item, item.mainSize);
             crossPreferred = Math.max(crossPreferred, item.preferredHeight);
             crossMinimum = Math.max(crossMinimum, item.minimumHeight);
         }
@@ -83,6 +84,14 @@ public final class UiFlexLayout extends UiRetainedLayout {
         prefHeight = (horizontal ? crossPreferred : mainPreferred + gaps) + py;
         minHeight = (horizontal ? crossMinimum : mainMinimum + gaps) + py;
         measured();
+    }
+
+    private void measureHeightAtWidth(Item item, float width) {
+        setWidth(item, width);
+        // Tables and panels propagate their assigned width to wrapping descendants
+        // during validation. Their old preferred height is otherwise one pass late.
+        if (item.actor instanceof Layout) ((Layout)item.actor).validate();
+        readHeight(item);
     }
 
     private float crossSize(float available, float preferred, float minimum, float maximum) {

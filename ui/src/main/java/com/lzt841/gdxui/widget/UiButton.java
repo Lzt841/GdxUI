@@ -22,6 +22,7 @@ public class UiButton extends UiControl {
     private boolean selected;
     private String localizationKey;
     private float fontSize = UiTokens.FONT_BODY;
+    private float contentPadding = 12;
     private final WidgetSupport.TextFit textFit = new WidgetSupport.TextFit();
 
     public UiButton(UiContext ui, String text) { this(ui, text, Variant.SECONDARY); }
@@ -48,6 +49,20 @@ public class UiButton extends UiControl {
     /** Marks an open picker or selected button without changing its semantic variant. */
     public UiButton selected(boolean value) { if (selected != value) { selected = value; ui.requestRendering(); } return this; }
     public UiButton variant(Variant variant) { this.variant = variant; return this; }
+    /** Text size in logical units, before the shared font scale is applied. */
+    public UiButton fontSize(float value) {
+        if (!Float.isFinite(value) || value <= 0) throw new IllegalArgumentException("Font size must be finite and positive");
+        if (fontSize != value) { fontSize = value; invalidateHierarchy(); ui.requestRendering(); }
+        return this;
+    }
+    public float getFontSize() { return fontSize; }
+    /** Horizontal content inset, useful for compact controls such as calendar cells. */
+    public UiButton contentPadding(float value) {
+        if (!Float.isFinite(value) || value < 0) throw new IllegalArgumentException("Content padding must be finite and nonnegative");
+        if (contentPadding != value) { contentPadding = value; invalidateHierarchy(); ui.requestRendering(); }
+        return this;
+    }
+    public float getContentPadding() { return contentPadding; }
     public String getText() { return text; }
     public void setText(String text) {
         String next = text == null ? "" : text;
@@ -76,8 +91,8 @@ public class UiButton extends UiControl {
     @Override public float getPrefWidth() {
         refreshLocalizedText();
         boolean leading = icon != null || indicator != null;
-        return Math.max(36, ui.fonts().mediumWidth(text, fontSize) + (leading && !text.isEmpty() ? 24 : leading ? 16 : 0)
-            + (trailingIcon == null ? 28 : 44));
+        return Math.max(36, ui.fonts().mediumWidth(this, text, fontSize) + (leading && !text.isEmpty() ? 24 : leading ? 16 : 0)
+            + contentPadding * 2 + (trailingIcon == null ? 4 : 20));
     }
     @Override public float getPrefHeight() { return UiTokens.HEIGHT_CONTROL; }
     private void refreshLocalizedText() {
@@ -105,10 +120,10 @@ public class UiButton extends UiControl {
         Color foreground = solid ? Color.WHITE : theme.text;
         boolean leading = indicator != null || icon != null;
         float leadingWidth = leading ? (text.isEmpty() ? 16 : 24) : 0;
-        float contentLeft = x + 12, contentRight = x + width - (trailingIcon == null ? 12 : 32);
+        float contentLeft = x + contentPadding, contentRight = x + width - contentPadding - (trailingIcon == null ? 0 : 20);
         String shownText = textFit.fit(ui, text, fontSize, Math.max(0, contentRight - contentLeft - leadingWidth), true);
         if (leading && shownText.isEmpty()) leadingWidth = 16;
-        float contentWidth = leadingWidth + ui.fonts().mediumWidth(shownText, fontSize);
+        float contentWidth = leadingWidth + ui.fonts().mediumWidth(null, shownText, fontSize);
         float textX = leftAligned ? contentLeft : contentLeft + (contentRight - contentLeft - contentWidth) * .5f;
         if (indicator != null) {
             ui.renderer().roundRect(batch, textX, y + (height - 16) * .5f, 16, 16, 4, indicator, alpha);
@@ -119,7 +134,7 @@ public class UiButton extends UiControl {
         textX += leadingWidth;
         ui.fonts().drawMedium(batch, shownText, textX, ui.fonts().centeredMediumBaseline(y, height, fontSize), fontSize, foreground, alpha);
         if (trailingIcon != null)
-            ui.renderer().icon(batch, trailingIcon, x + width - 26, y + (height - 14) * .5f, 14, theme.muted, alpha);
+            ui.renderer().icon(batch, trailingIcon, x + width - contentPadding - 14, y + (height - 14) * .5f, 14, theme.muted, alpha);
         drawFocus(batch, alpha, 7);
     }
 }

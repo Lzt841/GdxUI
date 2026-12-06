@@ -1,6 +1,61 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-07
+
+- Reuse immutable candidate snapshots and navigation indices when a changed command/option query still matches every candidate, while preserving focus vetoes, input retirement and rollback.
+- Roll back checkbox/radio group values and their visuals before propagating listener errors; retire cascader popups safely when focus callbacks close, hide or disable their owner.
+- Compile all thirty new APIs from published artifacts in independent desktop/mobile consumers, resolve all eighteen documentation classifiers, and run real GL component, viewport and retained-gallery checks in CI.
+
+- Build grapheme boundaries once per paragraph while wrapping, preserving kerning, Unicode clusters, punctuation and owner-aware glyph reflow; measure reduced first-layout CPU without changing font sampling.
+- Retain command catalog key indices, use identity for complete matches, and allocate only exact enabled-navigation arrays; document persistent catalog memory, binary-search tradeoffs and query timing regressions.
+- Reveal selected table rows using painted corner bounds through scaled/rotated nested panes; keep scroll-pane transforms enabled so clipping, children and inherited culling agree.
+- Add Unicode wrap comparisons, transformed-selection framebuffer checks and optional startup JFR capture; record fifth-round results in [PERFORMANCE_OPTIMIZATION_ROUND5_2026_12_07.md](docs/PERFORMANCE_OPTIMIZATION_ROUND5_2026_12_07.md).
+- Prepare and draw only viewport columns in wide data tables, preserve float positioning through nested/transformed panes, and retain horizontal scroll while revealing selected rows.
+- Share internal immutable query snapshots with virtual lists and reuse results/navigation for equivalent token constraints, retaining focus vetoes and public defensive copies.
+- Bound emoji cluster lookups, share the 20 existing procedural fallback appearances, retire standalone assets after flushing their Batch, and expose current/peak texture residency estimates.
+- Extend startup probes with current-thread CPU time and serial repeated JVM runs; record fourth-round measurements and remaining startup/search limits in [PERFORMANCE_OPTIMIZATION_ROUND4_2026_12_07.md](docs/PERFORMANCE_OPTIMIZATION_ROUND4_2026_12_07.md).
+- Add explicitly configured asynchronous file-picker reads, retaining directory/roots/breadcrumb snapshots and rejecting stale results after navigation or cancellation; preserve failed navigation intent for refresh and save-name drafts during loading.
+- Configure the desktop gallery with an application-owned bounded file-read executor, keeping worker APIs out of shared core code and releasing picker sessions before executor shutdown.
+- Retain scatter X-axis tick labels and measured widths across stable frames; invalidate for range, width, relevant glyph metrics and locale changes.
+- Remove duplicate FreeType starter characters while preserving glyph coverage, font metrics, kerning and existing rasterization/sampling settings.
+- Add actual-GL startup phase diagnostics, alternating FreeType starter comparisons and blocked file-read fixtures; document measurements and unresolved first-CJK initialization in [PERFORMANCE_OPTIMIZATION_ROUND3_2026_12_06.md](docs/PERFORMANCE_OPTIMIZATION_ROUND3_2026_12_06.md).
+- Cache regional locale identifiers between locale changes, removing repeated language-tag conversion from localized captions' steady-frame path.
+- Narrow command-palette and multi-select searches from previous matches only when the new tokens imply the old query; preserve full scans for broader queries and data replacement, with successful candidate-visit diagnostics.
+- Reuse the emoji-index whitespace pattern instead of compiling it for every atlas row, and apply owner-aware font-layout refresh in native secondary windows and editor chrome.
+- Add optional JFR allocation capture and a real-index parser comparison; record second-round measurements and remaining upstream editor allocations in [PERFORMANCE_OPTIMIZATION_ROUND2_2026_12_06.md](docs/PERFORMANCE_OPTIMIZATION_ROUND2_2026_12_06.md).
+- Invalidate font geometry and short-caption metrics only for delivered code points; add owner-aware measurement to reflow affected layout branches and retain a conservative compatibility path for unscoped measurements.
+- Preserve Latin spacing when loading bitmap CJK pages, skip control/emoji source requests, and retry failed font-upload batches before publishing metrics.
+- Retire hidden/detached/replaced native input sessions, block unavailable focus targets, and roll back text-area edits when application listeners throw.
+- Fix first-pass nested wrapping heights in flex and responsive grids; recognize every bundled emoji-atlas key, including keycaps and the previously omitted symbols.
+- Reuse gallery previews across searches and ordinary breakpoint reflow, lazily construct visible previews, and retain rating/code-caption formatting.
+- Add tree batch updates and exception recovery, cache visible tree labels and natural widths, reuse file-picker directory snapshots during searches, and size table text caches to the visible row window.
+- Record the optimization scope, actual-GL regression checks and host performance observations in [PERFORMANCE_OPTIMIZATION_2026_12_06.md](docs/PERFORMANCE_OPTIMIZATION_2026_12_06.md).
+- Add `UiCalendar` with 42 retained standard day buttons, date bounds, configurable week starts, keyboard focus navigation, range highlighting and repeat same-day activation callbacks.
+- Add date-only `UiDateRangePicker` with inclusive endpoint drafts, explicit Confirm/Cancel, same-day intervals, cancellable atomic commits and focus-veto recovery.
+- Add sequential `UiDockLayout` with repeated edges, remaining-rectangle allocation, non-consuming FILL overlays and width-aware retained measurements.
+- Add `UiScaleBox` for fixed/natural design canvases with Fit/Fill/Stretch/None transforms, viewport clipping and correct inverse input coordinates; ordinary text pages should use native layouts.
+- Expose `UiButton.fontSize` and `contentPadding` for compact standard controls while preserving all existing default sizes and insets.
+- Add `UiTagInput` with a real single-line draft editor, removable standard buttons, IME protection, cancellable membership changes and retained wrapping measurements.
+- Add keyed `UiCheckboxGroup` and `UiRadioGroup` with atomic cancellable values, disabled/read-only states and keyboard interaction.
+- Add responsive `UiCard` heading/content/footer slots and `UiCollapse` for coordinated single/multiple accordion expansion.
+- Add retained `UiBorderLayout`, spanning `UiGridLayout` and responsive shortest-column `UiMasonryLayout`.
+- Add `UiSearchField` with a retained editor, standard clear/search buttons, exact-query submission and IME protection.
+- Add `UiAvatarGroup` with original avatar actors, overlapping placement and an overflow action.
+- Add retained `UiStateView` for content/loading/empty/error pages and an application-owned retry action.
+- Add `UiAnchorLayout`, `UiConstrainedBox` and keyed `UiDeckLayout` for anchored geometry, bounded dimensions and input-isolated retained pages.
+- Restore the text-edit snapshot before rethrowing listener failures, covering native IME updates and public clipboard edits as well as programmatic and keyboard input.
+- Add `UiPasswordField` with a standard reveal action, retained selection, permanent password clipboard protections and automatic masking on blur, hiding, detachment and disable.
+- Add generic `UiVirtualList<T>` with fixed-height pooled row actors, overscan, indexed scrolling, focus pinning and stale native-input isolation when recycling rows.
+- Add `UiResponsiveLayout` for explicit width breakpoints with retained pages, cancellable switching and bounded retry behavior.
+- Add `UiUniformGrid` for equal row/column cells, child size limits, aligned content and retained width-aware measurements.
+- Add embeddable `UiCommandPalette` with stable command keys, cached token filtering, virtualized standard result buttons, IME-aware keyboard navigation and cancellable execution.
+- Add `UiCascader` with virtualized hierarchical columns, compact level navigation and explicit standard Confirm/Cancel actions; browsing does not commit a value.
+- Add retained `UiButtonBar` for adaptive horizontal/vertical action groups and `UiRadialLayout` for circular or arc placement of existing actors.
+- Add generic `UiVirtualGrid<T>` with fixed-height pooled cards, responsive/fixed columns, row overscan, indexed scrolling, focus-preserving reflow and stale native-input isolation.
+- Add searchable keyed `UiMultiSelect` with pooled standard option buttons, persistent draft selection across queries and explicit cancellable Confirm/Cancel transactions.
+- Add retained `UiMultiSplitPane` with adjacent-only horizontal/vertical divider resizing, minimum/maximum bounds, keyboard controls and nested scroll gesture arbitration.
+- Add retained `UiWeightedGrid` with explicit non-overlapping cells, row/column spans, independent track weights and width-aware wrapped measurement.
+- Integrate English/Chinese gallery examples, JVM behavior tests and actual framebuffer/Stage input fixtures for all thirty additions, including 10,000-record list/grid galleries, 100,000-record list/grid fixtures and 10,000-command/option fixtures.
 
 ## 1.1.0 — 2026-12-05
 

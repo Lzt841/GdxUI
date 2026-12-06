@@ -1,0 +1,33 @@
+// Real query-editor transactions on desktop GL, excluding model construction and PNG encoding.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/query-performance-qa')
+    def compileQa = desktop.tasks.register('compileQueryPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/QueryPerformanceQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('queryPerformanceQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        if (gradle.rootProject.hasProperty('queryBaseline')) {
+            classpath = desktop.files(gradle.rootProject.file(gradle.rootProject.property('queryBaseline'))) + classpath
+        }
+        mainClass.set('QueryPerformanceQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        maxHeapSize = '384m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+        def label = gradle.rootProject.findProperty('queryQaLabel') ?: 'current'
+        ['queryQaSamples': 'gdxui.query.samples', 'queryQaSizes': 'gdxui.query.sizes',
+         'queryQaWarmups': 'gdxui.query.warmups'].each { property, setting ->
+            if (gradle.rootProject.hasProperty(property)) systemProperty setting, gradle.rootProject.property(property).toString()
+        }
+        args gradle.rootProject.file("build/visual-qa/query-performance/${label}").absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Measure first, refined, equivalent and broadened synchronous command/multi-select queries.'
+    }
+}

@@ -1,0 +1,37 @@
+// Real GL frames continue while a worker is deliberately blocked in parent/list calls.
+// Reports and loading/loaded captures remain separate for desktop and phone-sized windows.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/file-picker-async-qa')
+    def compileQa = desktop.tasks.register('compileFilePickerAsyncQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/FilePickerAsyncQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def fixtures = []
+    [[900, 800], [390, 844], [320, 640]].each { size ->
+        def task = desktop.tasks.register("filePickerAsyncQa${size[0]}", JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            mainClass.set('FilePickerAsyncQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            maxHeapSize = '256m'
+            jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+            def label = gradle.rootProject.findProperty('filePickerAsyncQaLabel') ?: 'current'
+            args size[0].toString(), size[1].toString(),
+                gradle.rootProject.file("build/visual-qa/file-picker-async/${label}/${size[0]}x${size[1]}").absolutePath
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+        if (!fixtures.isEmpty()) { def previous = fixtures.last(); task.configure { mustRunAfter previous } }
+        fixtures.add(task)
+    }
+    desktop.tasks.register('filePickerAsyncQa') {
+        dependsOn fixtures
+        group = 'verification'
+        description = 'Actual GL frames, input drafts and latest-session checks while worker directory reads are blocked.'
+    }
+}

@@ -5,6 +5,8 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Cursor;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.Event;
+import com.badlogic.gdx.scenes.scene2d.EventListener;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
@@ -33,6 +35,18 @@ public abstract class UiControl extends Widget {
         if (ui == null) throw new IllegalArgumentException("UiContext is required");
         this.ui = ui;
         setTouchable(Touchable.enabled);
+        addCaptureListener(new EventListener() {
+            @Override public boolean handle(Event event) {
+                if (!(event instanceof InputEvent)) return false;
+                // A retained keyboard/touch focus may outlive a hidden plain
+                // Group, or an actor can receive a delayed event from its old
+                // Stage. Neither event may resume the old interaction.
+                if (ascendantsVisible() && (event.getStage() == null || event.getStage() == getStage())) return false;
+                cancelInteractionState();
+                event.stop();
+                return true;
+            }
+        });
         addListener(new InputListener() {
             @Override public void enter(InputEvent event, float x, float y, int pointer, Actor fromActor) {
                 if (pointer == -1 && !disabled) { hovered = true; ui.requestRendering(); }
@@ -111,7 +125,7 @@ public abstract class UiControl extends Widget {
     /** Clears widget-specific pointer tracking after disabling, hiding or detaching. */
     protected void interactionCancelled() { }
 
-    private void cancelInteractionState() {
+    final void cancelInteractionState() {
         hovered = false;
         pressed = false;
         pressedKey = -1;

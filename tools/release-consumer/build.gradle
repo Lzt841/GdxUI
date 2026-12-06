@@ -5,8 +5,26 @@ plugins {
   id 'com.android.library' version '8.9.3' apply false
 }
 
-ext.releaseVersion = providers.gradleProperty('releaseVersion').getOrElse('v1.1.0')
+ext.releaseVersion = providers.gradleProperty('releaseVersion').getOrElse('v1.2.0')
 ext.releaseGroup = providers.gradleProperty('releaseGroup').getOrElse('com.github.Lzt841.GdxUI')
+def publishedLibraries = ['ui', 'ui-editor', 'ui-freetype', 'ui-lwjgl3', 'ui-markdown-commonmark',
+  'ui-svg-batik', 'ui-ios', 'ui-android', 'ui-svg-android']
+
+configurations {
+  releaseDocumentation {
+    canBeConsumed = false
+    canBeResolved = true
+    transitive = false
+  }
+}
+
+dependencies {
+  publishedLibraries.each { module ->
+    // Explicit classifiers verify the actual attachments, independently of variant metadata.
+    add('releaseDocumentation', "${releaseGroup}:${module}:${releaseVersion}:sources@jar")
+    add('releaseDocumentation', "${releaseGroup}:${module}:${releaseVersion}:javadoc@jar")
+  }
+}
 
 subprojects {
   plugins.withId('java-library') {
@@ -23,10 +41,15 @@ subprojects {
 
 tasks.register('verifyReleaseConsumer') {
   group = 'verification'
-  description = 'Compiles independent consumers and resolves every published library and runtime dependency.'
+  description = 'Compiles independent consumers and verifies all library, runtime, source and Javadoc artifacts.'
   dependsOn ':desktop:classes', ':ios:classes', ':android:assembleRelease'
   doLast {
     def classpaths = [desktop: 'runtimeClasspath', ios: 'runtimeClasspath', android: 'releaseRuntimeClasspath']
+    def expectedByPlatform = [
+      desktop: ['ui', 'ui-editor', 'ui-freetype', 'ui-lwjgl3', 'ui-markdown-commonmark', 'ui-svg-batik'] as Set,
+      ios: ['ui', 'ui-ios'] as Set,
+      android: ['ui', 'ui-android', 'ui-svg-android', 'ui-freetype', 'ui-markdown-commonmark'] as Set
+    ]
     def resolvedLibraries = new TreeSet<String>()
     def report = new StringBuilder()
     classpaths.each { consumerName, configurationName ->
@@ -35,6 +58,7 @@ tasks.register('verifyReleaseConsumer') {
       def artifactFiles = configuration.files
       report.append("${consumerName}: ${artifactFiles.size()} runtime artifacts\n")
       def coordinates = new TreeSet<String>()
+      def platformLibraries = new TreeSet<String>()
       configuration.incoming.resolutionResult.allComponents.each { component ->
         if (component.id instanceof ModuleComponentIdentifier) {
           def id = component.id
@@ -44,20 +68,49 @@ tasks.register('verifyReleaseConsumer') {
               throw new GradleException("Unexpected GdxUI version: ${id}; expected ${releaseVersion}")
             }
             resolvedLibraries.add(id.module)
+            platformLibraries.add(id.module)
           }
         }
       }
+      if (platformLibraries != expectedByPlatform[consumerName]) {
+        throw new GradleException("Unexpected ${consumerName} platform libraries: ${platformLibraries}; expected ${expectedByPlatform[consumerName]}")
+      }
       coordinates.each { report.append("  ${it}\n") }
     }
-    def expectedLibraries = ['ui', 'ui-editor', 'ui-freetype', 'ui-lwjgl3', 'ui-markdown-commonmark',
-      'ui-svg-batik', 'ui-ios', 'ui-android', 'ui-svg-android'] as Set
+    def expectedLibraries = publishedLibraries as Set
     if (resolvedLibraries != expectedLibraries) {
       throw new GradleException("Expected all nine GdxUI libraries; resolved ${resolvedLibraries}")
     }
+    def documentation = configurations.releaseDocumentation.resolvedConfiguration.resolvedArtifacts
+    def verifiedDocumentation = new TreeSet<String>()
+    def documentationCoordinates = new TreeSet<String>()
+    documentation.each { artifact ->
+      def id = artifact.moduleVersion.id
+      if (id.group != releaseGroup || id.version != releaseVersion || !expectedLibraries.contains(id.name)
+          || !(artifact.classifier in ['sources', 'javadoc'])) {
+        throw new GradleException("Unexpected documentation artifact: ${artifact}")
+      }
+      def archive = new java.util.zip.ZipFile(artifact.file)
+      try {
+        def entries = Collections.list(archive.entries())
+        def hasContent = artifact.classifier == 'sources'
+          ? entries.any { !it.directory && it.name.endsWith('.java') }
+          : entries.any { !it.directory && it.name == 'index.html' }
+        if (!hasContent) throw new GradleException("Missing ${artifact.classifier} content in ${artifact.file}")
+      } finally { archive.close() }
+      verifiedDocumentation.add("${id.name}:${artifact.classifier}".toString())
+      documentationCoordinates.add("${id.group}:${id.name}:${id.version}:${artifact.classifier}".toString())
+    }
+    def expectedDocumentation = publishedLibraries.collectMany { module -> ["${module}:sources".toString(), "${module}:javadoc".toString()] } as Set
+    if (verifiedDocumentation != expectedDocumentation) {
+      throw new GradleException("Expected eighteen documentation attachments; verified ${verifiedDocumentation}")
+    }
+    report.append("documentation: ${verifiedDocumentation.size()} archive-checked source/Javadoc artifacts\n")
+    documentationCoordinates.each { report.append("  ${it}\n") }
     def reportFile = layout.buildDirectory.file('reports/release-consumer.txt').get().asFile
     reportFile.parentFile.mkdirs()
     reportFile.setText(report.toString(), 'UTF-8')
-    logger.lifecycle("All nine GdxUI libraries compiled and resolved. Report: ${reportFile}")
+    logger.lifecycle("All nine GdxUI libraries compiled and resolved; eighteen source/Javadoc JARs verified. Report: ${reportFile}")
   }
 }
 

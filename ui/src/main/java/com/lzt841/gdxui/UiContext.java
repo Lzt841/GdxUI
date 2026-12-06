@@ -168,10 +168,9 @@ public final class UiContext implements Disposable {
      */
     public int updateFonts() {
         int loaded = fonts.update();
-        if (loaded > 0) {
-            if (stage != null) invalidateLayouts(stage.getRoot(), false);
-            requestRendering();
-        }
+        Group root = stage == null ? null : stage.getRoot();
+        if (fonts.invalidateMeasuredLayouts(root) && root != null) invalidateLayouts(root, false);
+        if (loaded > 0) requestRendering();
         return loaded;
     }
 

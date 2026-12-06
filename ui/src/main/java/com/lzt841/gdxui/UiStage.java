@@ -3,6 +3,7 @@ package com.lzt841.gdxui;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Cursor;
+import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.scenes.scene2d.Actor;
@@ -34,6 +35,7 @@ public class UiStage extends Stage {
     private float pixelDensity = 1f;
     private WidgetGroup safeContent;
     private boolean adjustingForKeyboard;
+    private Actor unavailableKeyboardFocus;
 
     /** Content host protected from system bars and cutouts; overlay scrims still cover the whole stage. */
     public WidgetGroup content() {
@@ -87,12 +89,25 @@ public class UiStage extends Stage {
     @Override public void act(float delta) {
         ui.refreshPlatformInsets();
         updateContentBounds();
+        clearUnavailableFocus();
         super.act(delta);
+        // An Action or an application's act() can hide an ordinary ancestor.
+        clearUnavailableFocus();
     }
 
     public UiStage(UiContext ui) { this(ui, new ScreenViewport()); }
     public UiStage(UiContext ui, Viewport viewport) {
         super(viewport);
+        this.ui = ui;
+        ui.attach(this);
+    }
+
+    /**
+     * Creates a stage using a caller-owned batch, which this stage does not
+     * dispose. The context has the same single-stage lifetime as other constructors.
+     */
+    public UiStage(UiContext ui, Viewport viewport, Batch batch) {
+        super(viewport, batch);
         this.ui = ui;
         ui.attach(this);
     }
@@ -131,11 +146,40 @@ public class UiStage extends Stage {
     }
 
     @Override public boolean setKeyboardFocus(Actor actor) {
+        if (actor != null && !availableFocus(actor)) return false;
         Actor previous = getKeyboardFocus();
         boolean changed = previous != actor;
         boolean accepted = super.setKeyboardFocus(actor);
         if (changed && accepted) ui.closeTextInput(false, actor);
         return accepted;
+    }
+
+    private boolean availableFocus(Actor actor) {
+        return actor.getStage() == this && actor.ascendantsVisible();
+    }
+
+    private void clearUnavailableFocus() {
+        Actor keyboard = getKeyboardFocus();
+        if (keyboard == null || availableFocus(keyboard)) unavailableKeyboardFocus = null;
+        else {
+            if (unavailableKeyboardFocus != keyboard) {
+                unavailableKeyboardFocus = keyboard;
+                if (keyboard instanceof UiControl) ((UiControl)keyboard).cancelInteractionState();
+                Actor current = getKeyboardFocus();
+                ui.closeTextInput(false, current != keyboard ? current : null);
+                cancelTouchFocus(keyboard);
+            }
+            // Keep the ordinary cancellable focus contract. If a listener
+            // vetoes blur, input dispatch below still excludes this actor.
+            if (getKeyboardFocus() == keyboard) setKeyboardFocus(null);
+        }
+        Actor scroll = getScrollFocus();
+        if (scroll != null && !availableFocus(scroll)) setScrollFocus(null);
+    }
+
+    private boolean keyboardFocusAvailable() {
+        Actor focus = getKeyboardFocus();
+        return focus == null || availableFocus(focus);
     }
 
     /** Registers a Ctrl/Cmd shortcut. Return true from callbacks by simply handling here. */
@@ -151,9 +195,11 @@ public class UiStage extends Stage {
     Actor getFocusRoot() { return focusRoot; }
 
     @Override public boolean keyDown(int keycode) {
+        clearUnavailableFocus();
         if (keycode == Input.Keys.SHIFT_LEFT || keycode == Input.Keys.SHIFT_RIGHT) shiftDown = true;
         if (keycode == Input.Keys.CONTROL_LEFT || keycode == Input.Keys.CONTROL_RIGHT) controlDown = true;
         if (keycode == Input.Keys.SYM) metaDown = true;
+        if (!keyboardFocusAvailable()) return false;
         if (keycode == Input.Keys.TAB) {
             if (!controlDown && !metaDown) {
                 for (Actor actor = getKeyboardFocus(); actor != null; actor = actor.getParent()) {
@@ -186,10 +232,16 @@ public class UiStage extends Stage {
     }
 
     @Override public boolean keyUp(int keycode) {
+        clearUnavailableFocus();
         if (keycode == Input.Keys.SHIFT_LEFT || keycode == Input.Keys.SHIFT_RIGHT) shiftDown = false;
         if (keycode == Input.Keys.CONTROL_LEFT || keycode == Input.Keys.CONTROL_RIGHT) controlDown = false;
         if (keycode == Input.Keys.SYM) metaDown = false;
-        return super.keyUp(keycode);
+        return keyboardFocusAvailable() && super.keyUp(keycode);
+    }
+
+    @Override public boolean keyTyped(char character) {
+        clearUnavailableFocus();
+        return keyboardFocusAvailable() && super.keyTyped(character);
     }
 
     public void moveFocus(boolean backwards) {
@@ -217,7 +269,7 @@ public class UiStage extends Stage {
         if (Gdx.graphics == null || adjustingForKeyboard) return;
         if (keyboardHeightPixels <= 0 && !ui.hasPlatformWindowInsets()) return;
         Actor focus = getKeyboardFocus();
-        if (!(focus instanceof UiCaretTarget)) return;
+        if (!(focus instanceof UiCaretTarget) || !availableFocus(focus)) return;
         adjustingForKeyboard = true;
         try {
             Rectangle visible = getVisibleBounds();

@@ -549,8 +549,8 @@ public class UiCanvas extends Widget implements UiScrollTarget, UiGestureTarget,
             ui.fonts().drawMedium(batch, value, screenX(x), screenY(baselineY), Math.max(7, scale(size)), color, alpha * opacity);
         }
 
-        public float textWidth(String value, float size) { return ui.fonts().width(value, Math.max(7, scale(size))) / zoom; }
-        public float textMediumWidth(String value, float size) { return ui.fonts().mediumWidth(value, Math.max(7, scale(size))) / zoom; }
+        public float textWidth(String value, float size) { return ui.fonts().width(null, value, Math.max(7, scale(size))) / zoom; }
+        public float textMediumWidth(String value, float size) { return ui.fonts().mediumWidth(null, value, Math.max(7, scale(size))) / zoom; }
         /** Effective world text size after the minimum readable screen size has been applied. */
         public float textSize(float size) { return Math.max(7, scale(size)) / zoom; }
         /** Baseline centered in a world-space line box using the active font's real metrics. */

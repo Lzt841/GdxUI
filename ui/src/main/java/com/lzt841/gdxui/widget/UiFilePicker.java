@@ -25,12 +25,26 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** Touch and mouse friendly file/directory chooser; file access is supplied by an adapter. */
+/**
+ * Touch and mouse friendly file/directory chooser; file access is supplied by an adapter.
+ * Directory searches and filters use a snapshot. Navigation, reopening, {@link #refresh()}
+ * or F5 read the directory again. Applications can opt into asynchronous reads with
+ * {@link #readExecutor(ReadExecutor)} when their file-system adapter is worker-safe.
+ */
 public final class UiFilePicker extends UiButton {
     public enum Mode { OPEN_FILE, SAVE_FILE, DIRECTORY }
     /** Arrangement used by the chooser's browser area. */
     public enum ViewMode { LIST, GRID }
+    /**
+     * Runs a complete CPU-only directory read. The application owns this executor
+     * and must keep the adapter safe for its worker threads. Results are consumed
+     * by the popup's next {@code act}; workers never mutate Scene2D actors.
+     * A parallel executor can overlap an obsolete blocked read with its successor,
+     * so the adapter must also support concurrent calls in that configuration.
+     */
+    public interface ReadExecutor { void execute(Runnable read); }
     private final UiFileSystemAdapter fileSystem;
+    private ReadExecutor readExecutor;
     private Mode mode = Mode.OPEN_FILE;
     private String value = "";
     private String[] extensions = new String[0];
@@ -62,6 +76,21 @@ public final class UiFilePicker extends UiButton {
     public String getValue() { return value; }
     public UiFilePicker setValue(String path) { value = path == null ? "" : path; ui.requestRendering(); return this; }
     public UiFilePicker onSelect(Consumer<String> listener) { selection = listener; return this; }
+    /**
+     * Opts into background directory, roots and breadcrumb reads. A null executor
+     * preserves synchronous adapter calls. Changing executors closes an open popup.
+     * Closing or navigating discards pending results; it does not interrupt an
+     * adapter call already executing. Call on the UI thread.
+     * Executor rejection is presented as an unavailable directory and can be retried
+     * with {@link #refresh()}. Use a bounded queue and avoid executors that run rejected
+     * tasks on the caller's UI thread.
+     */
+    public UiFilePicker readExecutor(ReadExecutor executor) {
+        if (readExecutor != executor) { close(); readExecutor = executor; }
+        return this;
+    }
+    /** Whether the open popup is waiting for its current directory read. */
+    public boolean isLoading() { return isOpen() && popup.loading; }
     /** Limits listed files to the supplied extensions; directories remain navigable. An empty list means all files. */
     public UiFilePicker extensions(String... values) {
         if (values == null || values.length == 0) extensions = new String[0];
@@ -75,12 +104,12 @@ public final class UiFilePicker extends UiButton {
             }
             extensions = clean.toArray(new String[clean.size()]);
         }
-        if (popup != null) popup.reload();
+        if (popup != null) popup.refilter();
         return this;
     }
     public UiFilePicker showHiddenFiles(boolean show) {
         showHiddenFiles = show;
-        if (popup != null) popup.reload();
+        if (popup != null) popup.refilter();
         return this;
     }
     /** Selects the browser arrangement. The setting is retained between popup openings. */
@@ -94,21 +123,32 @@ public final class UiFilePicker extends UiButton {
     public UiFilePicker listView() { return viewMode(ViewMode.LIST); }
     /** Changes the case-insensitive name/path filter used by the chooser. */
     public UiFilePicker search(String query) {
-        searchQuery = query == null ? "" : query.trim();
-        if (popup != null) popup.reload();
+        String next = query == null ? "" : query.trim();
+        if (searchQuery.equals(next)) return this;
+        searchQuery = next;
+        if (popup != null) popup.refilter();
         return this;
     }
     public String getSearchQuery() { return searchQuery; }
+    /** Re-enumerates the open browser. Searching and changing filters otherwise reuse its current directory snapshot. */
+    public UiFilePicker refresh() {
+        if (popup != null) {
+            if (popup.pendingRead != null) popup.startRead(popup.pendingRead.kind, popup.pendingRead.path);
+            else if (popup.failedReadKind != null) popup.startRead(popup.failedReadKind, popup.failedReadPath);
+            else if (popup.locationsView) popup.showRoots(); else popup.reload();
+        }
+        return this;
+    }
     /** Pins a directory in the Locations view. Paths are opaque to the picker. */
     public UiFilePicker favorite(String path) {
         if (path != null && !path.trim().isEmpty() && favoritePaths.add(path)) saveFavorites();
-        if (popup != null && popup.locationsView) popup.showRoots();
+        if (popup != null && popup.locationsView) popup.filterRootSnapshot();
         ui.requestRendering();
         return this;
     }
     public UiFilePicker unfavorite(String path) {
         if (path != null && favoritePaths.remove(path)) saveFavorites();
-        if (popup != null && popup.locationsView) popup.showRoots();
+        if (popup != null && popup.locationsView) popup.filterRootSnapshot();
         ui.requestRendering();
         return this;
     }
@@ -136,6 +176,7 @@ public final class UiFilePicker extends UiButton {
         getStage().addActor(popup);
         getStage().setKeyboardFocus(popup);
         getStage().setScrollFocus(popup);
+        popup.startRead(ReadKind.INITIAL, null);
         ui.requestRendering();
     }
     public void close() {
@@ -144,7 +185,7 @@ public final class UiFilePicker extends UiButton {
         Actor previousScroll = popup.previousScroll;
         boolean restore = stage != null && stage.getKeyboardFocus() != null
             && (stage.getKeyboardFocus() == popup || stage.getKeyboardFocus().isDescendantOf(popup));
-        popup.remove(); popup = null;
+        popup.cancelRead(); popup.remove(); popup = null;
         if (stage != null) {
             if (restore) stage.setKeyboardFocus(getStage() == stage ? this : null);
             stage.setScrollFocus(previousScroll != null && previousScroll.getStage() == stage ? previousScroll : null);
@@ -180,6 +221,13 @@ public final class UiFilePicker extends UiButton {
         private static final float GRID_TARGET_HEIGHT = 68;
         private final Actor previousScroll;
         private final List<UiFileSystemAdapter.Entry> entries = new ArrayList<UiFileSystemAdapter.Entry>();
+        private final List<SnapshotEntry> directorySnapshot = new ArrayList<SnapshotEntry>();
+        private final List<UiFileSystemAdapter.Entry> rootSnapshot = new ArrayList<UiFileSystemAdapter.Entry>();
+        private boolean snapshotAvailable;
+        private boolean loading;
+        private ReadRequest pendingRead;
+        private ReadKind failedReadKind;
+        private String failedReadPath;
         private final UiTextField fileName;
         private final UiTextField searchField;
         private final UiBreadcrumb breadcrumb;
@@ -200,16 +248,6 @@ public final class UiFilePicker extends UiButton {
 
         Popup(Stage stage) {
             previousScroll = stage.getScrollFocus();
-            if (value.length() > 0) {
-                UiFileSystemAdapter.Entry start = new UiFileSystemAdapter.Entry(value, value,
-                    mode == Mode.DIRECTORY ? UiFileSystemAdapter.Kind.DIRECTORY : UiFileSystemAdapter.Kind.FILE);
-                try { directory = mode == Mode.DIRECTORY ? start.path : fileSystem.parent(start.path); }
-                catch (RuntimeException ignored) { directory = null; }
-            }
-            if (directory == null) {
-                List<UiFileSystemAdapter.Entry> roots = safeRoots();
-                directory = roots.isEmpty() ? "" : roots.get(0).path;
-            }
             fileName = mode == Mode.SAVE_FILE ? new UiTextField(ui, ui.tr("file.filename")) : null;
             if (fileName != null) {
                 fileName.setName("file-picker-filename");
@@ -226,7 +264,7 @@ public final class UiFilePicker extends UiButton {
             searchField.setText(searchQuery);
             searchField.icon(UiIcon.SEARCH).onChange(text -> {
                 searchQuery = text == null ? "" : text.trim();
-                if (locationsView) showRoots(); else reload();
+                refilter();
             });
             addActor(searchField);
             breadcrumb = new UiBreadcrumb(ui, ui.tr("file.currentFolder"));
@@ -254,9 +292,7 @@ public final class UiFilePicker extends UiButton {
             confirmButton.setName("file-picker-confirm");
             addActor(locationsButton); addActor(gridButton); addActor(listButton);
             addActor(upButton); addActor(cancelButton); addActor(confirmButton);
-            reload();
             position(stage);
-            restoreSelectionFromValue();
             setTransform(false);
             getColor().a = ui.isReducedMotion() ? 1 : 0;
             addListener(new InputListener() {
@@ -337,6 +373,7 @@ public final class UiFilePicker extends UiButton {
                 }
                 @Override public boolean keyDown(InputEvent event, int keycode) {
                     if (keycode == Input.Keys.ESCAPE) { close(); return true; }
+                    if (keycode == Input.Keys.F5) { refresh(); return true; }
                     if (keycode == Input.Keys.TAB) {
                         PickerPopupSupport.focusNext(Popup.this, viewport, tabBackwards);
                         positionContent(); ui.requestRendering();
@@ -425,10 +462,12 @@ public final class UiFilePicker extends UiButton {
             locationsButton.selected(locationsView);
             gridButton.selected(viewMode == ViewMode.GRID);
             listButton.selected(viewMode == ViewMode.LIST);
-            if (upButton.isDisabled() != locationsView) {
-                if (locationsView && upButton.isFocused()) getStage().setKeyboardFocus(this);
-                upButton.setDisabled(locationsView);
+            boolean upDisabled = locationsView || loading;
+            if (upButton.isDisabled() != upDisabled) {
+                if (upDisabled && upButton.isFocused() && getStage() != null) getStage().setKeyboardFocus(this);
+                upButton.setDisabled(upDisabled);
             }
+            confirmButton.setDisabled(loading || !snapshotAvailable);
             upButton.localize("file.up");
             cancelButton.localize("action.cancel");
             confirmButton.localize(mode == Mode.DIRECTORY ? "file.chooseAction" : mode == Mode.SAVE_FILE ? "file.saveAction" : "file.openAction");
@@ -441,30 +480,98 @@ public final class UiFilePicker extends UiButton {
             ui.requestRendering();
         }
         private void reload() {
-            locationsView = false;
-            try {
-                entries.clear();
-                List<UiFileSystemAdapter.Entry> listed = fileSystem.list(directory);
-                if (listed != null) for (UiFileSystemAdapter.Entry entry : listed) {
-                    if (entry != null && isVisibleEntry(entry, extensions, showHiddenFiles)
-                        && matchesSearch(entry, searchQuery)) entries.add(entry);
+            startRead(ReadKind.DIRECTORY, directory);
+        }
+        private void cancelRead() {
+            if (pendingRead != null) { pendingRead.cancelled = true; pendingRead.ready = null; pendingRead = null; }
+            failedReadKind = null; failedReadPath = null;
+            loading = false;
+        }
+        private void startRead(ReadKind kind, String path) {
+            cancelRead();
+            final ReadRequest request = new ReadRequest(kind, path, value, mode, showHiddenFiles);
+            pendingRead = request;
+            loading = true;
+            locationsView = kind == ReadKind.ROOTS;
+            snapshotAvailable = false;
+            directorySnapshot.clear(); rootSnapshot.clear(); entries.clear(); breadcrumbPaths.clear();
+            selected = -1; first = 0; hoveredRow = -1; pressedRow = -1; lastTapPath = null;
+            draggingList = draggingScrollbar = false; activePointer = -1;
+            error = ui.tr("state.loading");
+            breadcrumb.setItems(error); breadcrumb.setDisabled(true);
+            positionContent();
+            Runnable read = new Runnable() {
+                @Override public void run() {
+                    if (request.cancelled) return;
+                    ReadResult result;
+                    try { result = readSnapshot(fileSystem, request); }
+                    catch (RuntimeException failure) { result = ReadResult.unavailable(request); }
+                    if (request.cancelled) return;
+                    request.ready = result;
+                    ui.requestRendering();
                 }
-                sortEntries();
-                first = 0; selected = -1;
-                hoveredRow = -1; lastTapPath = null;
-                error = entries.isEmpty() ? ui.tr(searchQuery.isEmpty() ? "file.empty" : "file.noFiles") : null;
-            } catch (RuntimeException exception) { entries.clear(); selected = -1; error = ui.tr("file.unavailable"); }
-            updateBreadcrumb();
+            };
+            if (readExecutor == null) {
+                read.run();
+                consumeRead();
+            } else {
+                try { readExecutor.execute(read); }
+                catch (RuntimeException rejected) {
+                    request.ready = ReadResult.unavailable(request);
+                    consumeRead();
+                }
+            }
+            ui.requestRendering();
+        }
+        private void consumeRead() {
+            ReadRequest request = pendingRead;
+            if (request == null || request.cancelled || request.ready == null) return;
+            ReadResult ready = request.ready;
+            pendingRead = null;
+            loading = false;
+            failedReadKind = ready.available ? null : request.kind;
+            failedReadPath = ready.available ? null : request.path;
+            directory = ready.directory;
+            locationsView = ready.locations;
+            snapshotAvailable = ready.available;
+            directorySnapshot.addAll(ready.entries);
+            rootSnapshot.addAll(ready.roots);
+            applyBreadcrumb(ready.breadcrumbs);
+            if (locationsView) filterRootSnapshot(); else filterDirectorySnapshot();
+            if (ready.parentUnavailable) error = ui.tr("file.parentUnavailable");
+            positionContent();
+        }
+        private void refilter() {
+            if (loading) { ui.requestRendering(); return; }
+            if (locationsView) filterRootSnapshot(); else filterDirectorySnapshot();
+        }
+        private void filterDirectorySnapshot() {
+            if (loading) { ui.requestRendering(); return; }
+            entries.clear();
+            String needle = searchQuery.toLowerCase(Locale.ROOT);
+            for (SnapshotEntry listed : directorySnapshot) {
+                if (listed.visible(extensions, showHiddenFiles) && listed.matches(needle)) entries.add(listed.entry);
+            }
+            first = 0; selected = -1;
+            hoveredRow = -1; lastTapPath = null;
+            error = !snapshotAvailable ? ui.tr("file.unavailable")
+                : entries.isEmpty() ? ui.tr(searchQuery.isEmpty() ? "file.empty" : "file.noFiles") : null;
             restoreSelectionFromValue();
             ui.requestRendering();
         }
         private void restoreSelectionFromValue() {
             if (value == null || value.isEmpty() || mode == Mode.DIRECTORY) return;
             for (int i = 0; i < entries.size(); i++) {
-                if (value.equals(entries.get(i).path)) { selected = i; reveal(); return; }
+                if (value.equals(entries.get(i).path)) {
+                    selected = i;
+                    // Restoring a highlighted value must not replace a save-name
+                    // draft typed while the directory was loading or filtering.
+                    reveal(false);
+                    return;
+                }
             }
         }
-        private void updateBreadcrumb() {
+        private void applyBreadcrumb(List<UiFileSystemAdapter.Entry> items) {
             breadcrumbPaths.clear();
             if (locationsView || directory == null || directory.isEmpty()) {
                 breadcrumbPaths.add("");
@@ -473,32 +580,10 @@ public final class UiFilePicker extends UiButton {
                 return;
             }
             breadcrumb.setDisabled(false);
-            List<String> reversedPaths = new ArrayList<String>();
-            String current = directory;
-            for (int depth = 0; current != null && depth < 64; depth++) {
-                if (reversedPaths.contains(current)) break;
-                reversedPaths.add(current);
-                String parent;
-                try { parent = fileSystem.parent(current); }
-                catch (RuntimeException ignored) { parent = null; }
-                if (parent == null || parent.equals(current)) break;
-                current = parent;
-            }
-            Collections.reverse(reversedPaths);
             List<String> labels = new ArrayList<String>();
-            List<UiFileSystemAdapter.Entry> roots = safeRoots();
-            for (String path : reversedPaths) {
-                String label = null;
-                for (UiFileSystemAdapter.Entry root : roots) if (path.equals(root.path)) { label = root.name; break; }
-                if (label == null) {
-                    String normalized = path.replace('\\', '/');
-                    while (normalized.endsWith("/") && normalized.length() > 1) normalized = normalized.substring(0, normalized.length() - 1);
-                    int slash = normalized.lastIndexOf('/');
-                    label = slash >= 0 ? normalized.substring(slash + 1) : normalized;
-                    if (label.isEmpty()) label = "/";
-                }
-                breadcrumbPaths.add(path);
-                labels.add(label);
+            for (UiFileSystemAdapter.Entry item : items) {
+                breadcrumbPaths.add(item.path);
+                labels.add(item.name);
             }
             if (labels.isEmpty()) { breadcrumbPaths.add(directory); labels.add(ui.tr("file.currentFolder")); }
             breadcrumb.setItems(labels.toArray(new String[labels.size()]));
@@ -512,24 +597,19 @@ public final class UiFilePicker extends UiButton {
         private void sortEntries() {
             java.util.Collections.sort(entries, new java.util.Comparator<UiFileSystemAdapter.Entry>() {
                 @Override public int compare(UiFileSystemAdapter.Entry left, UiFileSystemAdapter.Entry right) {
-                    if (left.kind != right.kind) return left.kind == UiFileSystemAdapter.Kind.DIRECTORY ? -1 : 1;
-                    return left.name.compareToIgnoreCase(right.name);
+                    return compareEntries(left, right);
                 }
             });
         }
-        private List<UiFileSystemAdapter.Entry> safeRoots() {
-            try {
-                List<UiFileSystemAdapter.Entry> roots = fileSystem.roots();
-                if (roots == null || roots.isEmpty()) return java.util.Collections.emptyList();
-                List<UiFileSystemAdapter.Entry> result = new ArrayList<UiFileSystemAdapter.Entry>();
-                for (UiFileSystemAdapter.Entry entry : roots)
-                    if (entry != null && isVisibleEntry(entry, new String[0], showHiddenFiles)) result.add(entry);
-                return result;
-            } catch (RuntimeException exception) { return java.util.Collections.emptyList(); }
-        }
         private void showRoots() {
-            List<UiFileSystemAdapter.Entry> roots = safeRoots();
-            entries.clear(); entries.addAll(roots); sortEntries(); directory = "";
+            startRead(ReadKind.ROOTS, "");
+        }
+        private void filterRootSnapshot() {
+            if (loading) { ui.requestRendering(); return; }
+            entries.clear();
+            for (UiFileSystemAdapter.Entry root : rootSnapshot)
+                if (isVisibleEntry(root, null, showHiddenFiles)) entries.add(root);
+            sortEntries(); directory = "";
             // Favorites are kept ahead of platform roots and de-duplicated by path.
             if (!favoritePaths.isEmpty()) {
                 List<UiFileSystemAdapter.Entry> pinned = new ArrayList<UiFileSystemAdapter.Entry>();
@@ -553,18 +633,13 @@ public final class UiFilePicker extends UiButton {
             }
             locationsView = true;
             selected = -1; first = 0;
-            updateBreadcrumb();
-            error = roots.isEmpty() ? ui.tr("file.noLocations")
+            applyBreadcrumb(Collections.<UiFileSystemAdapter.Entry>emptyList());
+            error = !snapshotAvailable ? ui.tr("file.unavailable")
                 : entries.isEmpty() ? ui.tr(searchQuery.isEmpty() ? "file.noLocations" : "file.noFiles") : null;
             ui.requestRendering();
         }
         private void navigateParent() {
-            if (locationsView) return;
-            try {
-                String parent = fileSystem.parent(directory);
-                if (parent != null && !parent.equals(directory)) { directory = parent; reload(); }
-                else showRoots();
-            } catch (RuntimeException exception) { error = ui.tr("file.parentUnavailable"); }
+            if (!locationsView && !loading) startRead(ReadKind.PARENT, directory);
         }
         private int rowAt(float x, float y) {
             float listTop = listTop();
@@ -634,6 +709,7 @@ public final class UiFilePicker extends UiButton {
             else if (mode == Mode.OPEN_FILE && entry.kind == UiFileSystemAdapter.Kind.FILE) select(entry.path);
         }
         private void confirm() {
+            if (loading || !snapshotAvailable) return;
             if (mode == Mode.DIRECTORY) {
                 if (selected >= 0 && selected < entries.size()
                     && entries.get(selected).kind == UiFileSystemAdapter.Kind.DIRECTORY) select(entries.get(selected).path);
@@ -671,13 +747,16 @@ public final class UiFilePicker extends UiButton {
             hoveredRow = -1; ui.requestRendering();
         }
         private void reveal() {
+            reveal(true);
+        }
+        private void reveal(boolean updateFileName) {
             if (selected < first) first = viewMode == ViewMode.GRID ? selected / gridColumns() * gridColumns() : selected;
             if (selected >= first + visibleRows()) {
                 first = viewMode == ViewMode.GRID
                     ? Math.max(0, (selected / gridColumns() - gridRows() + 1) * gridColumns())
                     : selected - visibleRows() + 1;
             }
-            if (mode == Mode.SAVE_FILE && fileName != null && selected >= 0 && selected < entries.size()
+            if (updateFileName && mode == Mode.SAVE_FILE && fileName != null && selected >= 0 && selected < entries.size()
                 && entries.get(selected).kind == UiFileSystemAdapter.Kind.FILE) fileName.setText(entries.get(selected).name);
             ui.requestRendering();
         }
@@ -701,20 +780,27 @@ public final class UiFilePicker extends UiButton {
             return panelY + panelHeight - 116;
         }
         @Override public void act(float delta) {
+            if (UiFilePicker.this.popup != this) { cancelRead(); remove(); return; }
             super.act(delta);
             if (openProgress < 1) {
                 openProgress = UiMotion.approach(openProgress, 1, delta, UiMotion.QUICK, ui.isReducedMotion());
                 getColor().a = openProgress * (2 - openProgress); ui.requestRendering();
             }
-            if (getStage() == null || UiFilePicker.this.getStage() != getStage()) { close(); return; }
+            if (getStage() == null || UiFilePicker.this.getStage() != getStage()
+                || !UiFilePicker.this.ascendantsVisible() || UiFilePicker.this.isDisabled()) { close(); return; }
             Actor focus = getStage().getKeyboardFocus();
             if (focus != null && !focus.isDescendantOf(this) && focus != this
                 && !ui.overlays().hasContextMenuFrom(this)) { close(); return; }
+            consumeRead();
             updateLayout();
             if (fileName != null && focus == fileName && !fileNameFocused) {
                 viewport.reveal(16, 72 + footerExtraHeight, panelWidth - 32, 44); positionContent(); ui.requestRendering();
             }
             fileNameFocused = focus == fileName;
+        }
+        @Override protected void setStage(Stage stage) {
+            if (stage == null) cancelRead();
+            super.setStage(stage);
         }
         @Override public void draw(Batch batch, float parentAlpha) {
             updateLayout();
@@ -726,8 +812,10 @@ public final class UiFilePicker extends UiButton {
             try {
             ui.fonts().drawMedium(batch, ui.tr(mode == Mode.DIRECTORY ? "file.folderTitle" : mode == Mode.SAVE_FILE ? "file.saveTitle" : "file.openTitle"),
                 panelX + 17, panelY + panelHeight - 29, 16, ui.theme().text, alpha);
-            String countText = ui.tr(entries.size() == 1 ? "file.itemCount.one" : "file.itemCount", entries.size());
-            ui.fonts().draw(batch, countText, panelX + panelWidth - 16 - ui.fonts().width(countText, 11),
+            String countText = loading ? ui.tr("state.loading")
+                : ui.tr(entries.size() == 1 ? "file.itemCount.one" : "file.itemCount", entries.size());
+            // Caption widths position paint inside fixed popup bounds and do not change preferred geometry.
+            ui.fonts().draw(batch, countText, panelX + panelWidth - 16 - ui.fonts().width(null, countText, 11),
                 panelY + panelHeight - 52, 11, ui.theme().muted, alpha);
             if (fileName != null) {
                 ui.fonts().draw(batch, ui.tr("file.filename"), panelX + 16, ui.fonts().centeredBaseline(panelY + 118 + footerExtraHeight, 20, 10), 10, ui.theme().muted, alpha);
@@ -735,7 +823,7 @@ public final class UiFilePicker extends UiButton {
             float listTop = listTop();
             if (viewMode == ViewMode.GRID) drawGrid(batch, alpha, listTop);
             else drawList(batch, alpha, listTop);
-            if (error != null) ui.fonts().draw(batch, error, panelX + (panelWidth - ui.fonts().width(error, 12)) * .5f,
+            if (error != null) ui.fonts().draw(batch, error, panelX + (panelWidth - ui.fonts().width(null, error, 12)) * .5f,
                 ui.fonts().centeredBaseline(listBottom(), Math.max(44, listTop() - listBottom()), 12), 12, ui.theme().muted, alpha);
             if (entries.size() > visibleRows()) {
                 float trackTop = listTop(), trackBottom = listTop() - visibleRows() * listRowHeight();
@@ -800,6 +888,147 @@ public final class UiFilePicker extends UiButton {
             ui.renderer().icon(batch, pinned ? UiIcon.STAR_FILLED : UiIcon.STAR,
                 x - 10, y - 10, 20, pinned ? ui.theme().accent : ui.theme().muted, alpha);
         }
+    }
+
+    private enum ReadKind { INITIAL, DIRECTORY, ROOTS, PARENT }
+
+    private static final class ReadRequest {
+        final ReadKind kind;
+        final String path, value;
+        final Mode mode;
+        final boolean showHidden;
+        volatile boolean cancelled;
+        volatile ReadResult ready;
+        ReadRequest(ReadKind kind, String path, String value, Mode mode, boolean showHidden) {
+            this.kind = kind; this.path = path; this.value = value; this.mode = mode; this.showHidden = showHidden;
+        }
+    }
+
+    /** Prepared off-thread, then published through ReadRequest.ready without further mutation. */
+    private static final class ReadResult {
+        final String directory;
+        final boolean locations, available, parentUnavailable;
+        final List<SnapshotEntry> entries;
+        final List<UiFileSystemAdapter.Entry> roots, breadcrumbs;
+        ReadResult(String directory, boolean locations, boolean available, boolean parentUnavailable,
+            List<SnapshotEntry> entries, List<UiFileSystemAdapter.Entry> roots, List<UiFileSystemAdapter.Entry> breadcrumbs) {
+            this.directory = directory == null ? "" : directory;
+            this.locations = locations; this.available = available; this.parentUnavailable = parentUnavailable;
+            this.entries = entries; this.roots = roots; this.breadcrumbs = breadcrumbs;
+        }
+        static ReadResult unavailable(ReadRequest request) {
+            return new ReadResult(request.path, request.kind == ReadKind.ROOTS, false, false, Collections.<SnapshotEntry>emptyList(),
+                Collections.<UiFileSystemAdapter.Entry>emptyList(), Collections.<UiFileSystemAdapter.Entry>emptyList());
+        }
+    }
+
+    /** Adapter calls, case folding, sorting and breadcrumb traversal all stay on the chosen executor. */
+    private static ReadResult readSnapshot(UiFileSystemAdapter fileSystem, ReadRequest request) {
+        List<UiFileSystemAdapter.Entry> roots = new ArrayList<UiFileSystemAdapter.Entry>();
+        boolean rootsAvailable = true;
+        if (request.cancelled) return null;
+        try {
+            List<UiFileSystemAdapter.Entry> listedRoots = fileSystem.roots();
+            if (listedRoots != null) for (UiFileSystemAdapter.Entry root : listedRoots) {
+                if (request.cancelled) return null;
+                if (root != null) roots.add(root);
+            }
+        } catch (RuntimeException ignored) {
+            roots.clear(); rootsAvailable = false;
+            // Roots are optional for an explicit directory, but not for the Locations view.
+        }
+        boolean locations = request.kind == ReadKind.ROOTS;
+        String directory = request.path;
+        if (request.cancelled) return null;
+        if (request.kind == ReadKind.INITIAL) {
+            if (!request.value.isEmpty()) {
+                try { directory = request.mode == Mode.DIRECTORY ? request.value : fileSystem.parent(request.value); }
+                catch (RuntimeException ignored) { directory = null; }
+            }
+            if (directory == null) {
+                if (!rootsAvailable) return ReadResult.unavailable(request);
+                directory = "";
+                for (UiFileSystemAdapter.Entry root : roots) {
+                    if (isVisibleEntry(root, null, request.showHidden)) { directory = root.path; break; }
+                }
+            }
+        } else if (request.kind == ReadKind.PARENT) {
+            try {
+                String parent = fileSystem.parent(directory);
+                if (parent == null || parent.equals(directory)) { directory = ""; locations = true; }
+                else directory = parent;
+            } catch (RuntimeException failure) {
+                return new ReadResult(directory, false, false, true, Collections.<SnapshotEntry>emptyList(), roots,
+                    Collections.<UiFileSystemAdapter.Entry>emptyList());
+            }
+        }
+        if (request.cancelled) return null;
+        if (locations) return new ReadResult("", true, rootsAvailable, false, Collections.<SnapshotEntry>emptyList(), roots,
+            Collections.<UiFileSystemAdapter.Entry>emptyList());
+        List<SnapshotEntry> entries = new ArrayList<SnapshotEntry>();
+        boolean available;
+        try {
+            List<UiFileSystemAdapter.Entry> listed = fileSystem.list(directory);
+            if (listed != null) for (UiFileSystemAdapter.Entry entry : listed) {
+                if (request.cancelled) return null;
+                if (entry != null) entries.add(new SnapshotEntry(entry));
+            }
+            Collections.sort(entries, (left, right) -> compareEntries(left.entry, right.entry));
+            available = true;
+        } catch (RuntimeException failure) { entries.clear(); available = false; }
+        List<String> reversedPaths = new ArrayList<String>();
+        String current = directory;
+        for (int depth = 0; current != null && !current.isEmpty() && depth < 64; depth++) {
+            if (request.cancelled) return null;
+            if (reversedPaths.contains(current)) break;
+            reversedPaths.add(current);
+            String parent;
+            try { parent = fileSystem.parent(current); }
+            catch (RuntimeException ignored) { parent = null; }
+            if (parent == null || parent.equals(current)) break;
+            current = parent;
+        }
+        Collections.reverse(reversedPaths);
+        List<UiFileSystemAdapter.Entry> breadcrumbs = new ArrayList<UiFileSystemAdapter.Entry>();
+        for (String path : reversedPaths) {
+            if (request.cancelled) return null;
+            String label = null;
+            for (UiFileSystemAdapter.Entry root : roots) if (path.equals(root.path)) { label = root.name; break; }
+            if (label == null) {
+                String normalized = path.replace('\\', '/');
+                while (normalized.endsWith("/") && normalized.length() > 1) normalized = normalized.substring(0, normalized.length() - 1);
+                int slash = normalized.lastIndexOf('/');
+                label = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+                if (label.isEmpty()) label = "/";
+            }
+            breadcrumbs.add(new UiFileSystemAdapter.Entry(label, path, UiFileSystemAdapter.Kind.DIRECTORY));
+        }
+        return new ReadResult(directory, false, available, false, entries, roots, breadcrumbs);
+    }
+
+    private static int compareEntries(UiFileSystemAdapter.Entry left, UiFileSystemAdapter.Entry right) {
+        if (left.kind != right.kind) return left.kind == UiFileSystemAdapter.Kind.DIRECTORY ? -1 : 1;
+        return left.name.compareToIgnoreCase(right.name);
+    }
+
+    private static final class SnapshotEntry {
+        final UiFileSystemAdapter.Entry entry;
+        final String name, path, extension;
+        final boolean hidden;
+        SnapshotEntry(UiFileSystemAdapter.Entry entry) {
+            this.entry = entry;
+            name = entry.name.toLowerCase(Locale.ROOT); path = entry.path.toLowerCase(Locale.ROOT);
+            hidden = entry.name.startsWith(".") && !entry.name.equals(".");
+            int dot = entry.name.lastIndexOf('.');
+            extension = dot > 0 && dot < entry.name.length() - 1 ? entry.name.substring(dot + 1).toLowerCase(Locale.ROOT) : null;
+        }
+        boolean visible(String[] extensions, boolean showHidden) {
+            if (hidden && !showHidden) return false;
+            if (entry.kind == UiFileSystemAdapter.Kind.DIRECTORY || extensions.length == 0) return true;
+            if (extension != null) for (String allowed : extensions) if (extension.equals(allowed)) return true;
+            return false;
+        }
+        boolean matches(String needle) { return needle.isEmpty() || name.contains(needle) || path.contains(needle); }
     }
     /** The keyboard follows the displayed row/column geometry, including incomplete final rows. */
     static int arrowSelection(int current, int itemCount, int columns, int keycode) {
