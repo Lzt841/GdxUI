@@ -48,7 +48,7 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
     private final long[] lifecycleCpuNanos = new long[32];
     private final CpuClock cpuClock = new CpuClock();
     private final StringBuilder frames = new StringBuilder("frame\tfont_update_ns\tclear_ns\tact_ns\tdraw_ns\tgl_finish_ns\tframe_ns\tprovider_ns\tprovider_calls\tdelivered\tpending_glyphs\tpending_pages\tgeneration"
-        + "\tfont_update_cpu_ns\tclear_cpu_ns\tact_cpu_ns\tdraw_cpu_ns\tgl_finish_cpu_ns\tframe_cpu_ns\tprovider_cpu_ns\n");
+        + "\tfont_update_cpu_ns\tclear_cpu_ns\tact_cpu_ns\tdraw_cpu_ns\tgl_finish_cpu_ns\tframe_cpu_ns\tprovider_cpu_ns\tpending_emoji\temoji_textures\n");
     private long launchStart, createStart, contextReturned, buildEnd, createEnd;
     private long launchCpuStart, createCpuStart, contextCpuReturned, launchThreadId;
     private long initialGeneration;
@@ -56,6 +56,7 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
     private TimedProvider provider;
     private ComponentGallery gallery;
     private boolean complete, disposed;
+    private boolean emojiContentRecorded;
 
     private StartupPerformanceQaLauncher(String scene, int width, int height, FileHandle output) {
         this.scene = scene; this.width = width; this.height = height; this.output = output;
@@ -188,9 +189,12 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
             if (frame >= MAX_FRAMES) throw new AssertionError("Fonts failed to settle after " + MAX_FRAMES + " frames");
             long providerBefore = provider.totalNanos, callsBefore = provider.totalCalls;
             long providerCpuBefore = provider.totalCpuNanos;
+            int emojiTexturesBefore = ui.fonts().emoji().getResourceStats().textures;
             long cpuStart = cpuClock.read();
             long start = System.nanoTime(); provider.phase = Phase.FONT_UPDATE;
             int delivered = ui.updateFonts();
+            if (ui.fonts().emoji().getResourceStats().textures - emojiTexturesBefore > ui.fonts().maxPagesPerUpdate)
+                throw new AssertionError("Emoji uploads exceeded the configured frame budget");
             long updated = System.nanoTime(), cpuUpdated = cpuClock.read(); provider.phase = Phase.CLEAR;
             ScreenUtils.clear(ui.theme().background);
             long cleared = System.nanoTime(), cpuCleared = cpuClock.read(); provider.phase = Phase.ACT;
@@ -210,8 +214,12 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
                 .append('\t').append(cpuElapsed(cpuStart, cpuUpdated)).append('\t').append(cpuElapsed(cpuUpdated, cpuCleared))
                 .append('\t').append(cpuElapsed(cpuCleared, cpuActed)).append('\t').append(cpuElapsed(cpuActed, cpuDrawn))
                 .append('\t').append(cpuElapsed(cpuDrawn, cpuFinished)).append('\t').append(cpuElapsed(cpuStart, cpuFinished))
-                .append('\t').append(cpuElapsed(providerCpuBefore, provider.totalCpuNanos)).append('\n');
+                .append('\t').append(cpuElapsed(providerCpuBefore, provider.totalCpuNanos))
+                .append('\t').append(ui.fonts().emoji().pendingUploadCount())
+                .append('\t').append(ui.fonts().emoji().getResourceStats().textures).append('\n');
             if (frame == 0) {
+                if ("emoji".equals(scene) && ui.fonts().emoji().getResourceStats().textures != 0)
+                    throw new AssertionError("First Emoji frame created a texture instead of drawing the shared placeholder");
                 row("first_render_fonts_update", updated - start, cpuElapsed(cpuStart, cpuUpdated),
                     "Actual first render; may have no pending requests yet");
                 row("first_render_clear", cleared - updated, cpuElapsed(cpuUpdated, cpuCleared), "Clear only");
@@ -229,11 +237,20 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
                     "Includes window/backend setup; JVM process launch and compositor presentation excluded");
                 capture("first-frame.png");
             }
+            if ("emoji".equals(scene) && !emojiContentRecorded && ui.fonts().emoji().pendingUploadCount() == 0
+                && ui.fonts().emoji().getResourceStats().atlasPages > 0) {
+                emojiContentRecorded = true;
+                row("create_context_to_complete_emoji_render", finished - createStart, cpuElapsed(createCpuStart, cpuFinished),
+                    "First real Emoji content, including waits between frames and first-frame screenshot encoding; not compositor presentation");
+            }
             stable = ui.fonts().pendingGlyphCount() == 0 && ui.fonts().pendingPageCount() == 0
+                && ui.fonts().emoji().pendingUploadCount() == 0
                 && generation == initialGeneration ? stable + 1 : 0;
             initialGeneration = generation;
             frame++;
             if (stable >= STABLE_FRAMES) {
+                if ("emoji".equals(scene) && ui.fonts().emoji().getResourceStats().atlasPages == 0)
+                    throw new AssertionError("Emoji workload settled without loading its real atlas pages");
                 if (Gdx.gl.glGetError() != GL20.GL_NO_ERROR) throw new AssertionError("GL error during startup workload");
                 capture("settled-frame.png");
                 writeReports(); complete = true; Gdx.app.exit();

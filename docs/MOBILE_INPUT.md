@@ -10,6 +10,7 @@
 | `ui` | `UiContext`、`UiStage`、`UiWindowInsets` | 安全区、键盘实际遮挡、逻辑坐标和焦点光标避让 |
 | `ui-android` | `UiAndroidWindow` | 透明系统栏、可选隐藏系统栏、主题图标、安全区和 IME 动画几何 |
 | `ui-android` | `UiAndroidTextInputAdapter` | Android `Editable`、`InputConnection`、合成区、光标候选位置及键盘切换 |
+| `ui-android` | `UiAndroidBackHandler` | Android 硬件/预测返回键到 `UiStage.back()` 的渲染线程路由及 Activity 回退 |
 | `ui-ios` | `UiIosTextInputAdapter` | UIKit `UITextView`、marked text、first responder、候选位置及键盘/安全区通知 |
 
 `android`、`ios` 演示启动器已经接入对应模块；`Main` 将画廊添加到 `stage.content()`。独立应用通过 Gradle 添加对应平台模块即可使用。`-PdesktopOnly=true` 不包含移动端模块。
@@ -23,6 +24,7 @@
 stage.setPixelDensity(Math.max(1, Gdx.graphics.getDensity()));
 ui.setTextInputAdapter(new UiAndroidTextInputAdapter(activity, glSurface));
 window = new UiAndroidWindow(activity, glSurface, ui).install();
+backHandler = new UiAndroidBackHandler(activity).install();
 
 // render() 中；主题不变时不会逐帧向 Android 主线程投递工作。
 window.syncTheme();
@@ -31,6 +33,7 @@ window.syncTheme();
 window.immersive(true);
 
 // dispose() 中先移除窗口监听，再释放 UiContext。
+backHandler.dispose();
 window.dispose();
 ```
 

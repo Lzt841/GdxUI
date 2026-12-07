@@ -215,7 +215,13 @@ public final class UiFilePicker extends UiButton {
         ui.requestRendering();
     }
 
-    private final class Popup extends WidgetGroup implements UiKeyboardCapture {
+    private final class Popup extends WidgetGroup implements UiKeyboardCapture, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            close();
+            return true;
+        }
+
         private static final float ROW = 44;
         private static final float GRID_CELL_WIDTH = 132;
         private static final float GRID_TARGET_HEIGHT = 68;

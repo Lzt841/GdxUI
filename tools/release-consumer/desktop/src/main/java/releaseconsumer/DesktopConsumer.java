@@ -5,6 +5,8 @@ import com.lzt841.editor.CodeEditor;
 import com.lzt841.gdxui.UiContext;
 import com.lzt841.gdxui.UiEmojiRenderer;
 import com.lzt841.gdxui.UiFileSystemAdapter;
+import com.lzt841.gdxui.UiBackHandler;
+import com.lzt841.gdxui.UiStage;
 import com.lzt841.gdxui.UiWindowHost;
 import com.lzt841.gdxui.editor.UiCodeEditor;
 import com.lzt841.gdxui.freetype.UiFreeType;
@@ -30,13 +32,19 @@ public final class DesktopConsumer {
         return new UiButton(ui, "Confirm", UiButton.Variant.PRIMARY);
     }
 
+    /** Compile the platform-neutral system-back contract from the published core JAR. */
+    public static boolean systemBack(UiStage stage, UiBackHandler surface) {
+        stage.onBack(surface::onBack);
+        return stage.back();
+    }
+
     /** Compile the new API against published artifacts, without project substitution. */
     public static Actor[] additions(UiContext ui) {
         UiTreeSelect select = new UiTreeSelect(ui, new UiTreeSelect.Node("core", "Core")).selectedKey("core");
         UiTransfer transfer = new UiTransfer(ui).items(new UiTransfer.Item("core", "Core")).targetKeys("core");
         return new Actor[]{
             new UiForm(ui).addItem(new UiFormItem(ui, "Name", new UiTextField(ui)).required(true)),
-            new UiRangeSlider(ui, 0, 100, 1, 20, 80), new UiDropdown(ui, "Actions"), new UiDescriptions(ui).put("Version", "1.2.0"),
+            new UiRangeSlider(ui, 0, 100, 1, 20, 80), new UiDropdown(ui, "Actions"), new UiDescriptions(ui).put("Version", "1.3.0"),
             new UiStatistic(ui, "Count", "12"), new UiResult(ui, UiResult.Status.SUCCESS, "Ready", "Published"),
             select, transfer, new UiFlexLayout(ui).add(new UiButton(ui, "Grow"), 1),
             new UiStackLayout(ui).add(new UiButton(ui, "Overlay"), Align.topRight),

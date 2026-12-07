@@ -48,7 +48,7 @@ public final class EmojiResidencyQaLauncher extends ApplicationAdapter {
         try {
             output.mkdirs(); batch = new TrackingBatch();
             batch.setProjectionMatrix(new Matrix4().setToOrtho2D(0, 0, WIDTH, HEIGHT));
-            verifyArtGroups(); unknowns(); atlas(); standalone();
+            verifyArtGroups(); unknowns(); atlas(); standalone(); deferred();
             report.append("EMOJI_RESIDENCY_QA_OK\n");
             output.child("report.txt").writeString(report.toString(), false, "UTF-8");
             System.out.print(report);
@@ -230,6 +230,75 @@ public final class EmojiResidencyQaLauncher extends ApplicationAdapter {
             && after.peakTextures == before.peakTextures && after.peakEstimatedTextureBytes == before.peakEstimatedTextureBytes,
             "Dispose did not clear current residency while retaining lifetime peaks");
         check(Gdx.gl.glGetError() == GL20.GL_NO_ERROR, "GL error after resource lifetime checks"); renderer = null;
+    }
+
+    private void deferred() throws Exception {
+        Files originalFiles = Gdx.files; GL20 originalGl = Gdx.gl, originalGl20 = Gdx.gl20;
+        Thread owner = Thread.currentThread();
+        java.util.concurrent.atomic.AtomicInteger workerLookups = new java.util.concurrent.atomic.AtomicInteger();
+        FileHandle fixture = output.child("custom-fixture.png");
+        final boolean[] requireWorker = {false};
+        String[] clusters = {"\ud83d\ude00", "\ud83d\udc4d\ud83c\udffd", "\ud83c\udde8\ud83c\uddf3",
+            unknown(3), "\u26a0\u200d\ud83e\udeff"};
+        try {
+            Gdx.files = (Files)Proxy.newProxyInstance(Files.class.getClassLoader(), new Class<?>[]{Files.class}, (proxy, method, args) -> {
+                if (("internal".equals(method.getName()) || "classpath".equals(method.getName())) && args != null && args.length == 1) {
+                    String path = (String)args[0];
+                    if (path.startsWith("gdxui/emoji/")) {
+                        if (requireWorker[0]) {
+                            check(Thread.currentThread() != owner, "Deferred Emoji file lookup reached the render thread: " + path);
+                            workerLookups.incrementAndGet();
+                        }
+                        if (path.startsWith("gdxui/emoji/72x72/1faff-")) return fixture;
+                    }
+                }
+                try { return method.invoke(originalFiles, args); }
+                catch (InvocationTargetException failure) { throw failure.getCause(); }
+            });
+            renderer = new UiEmojiRenderer(); drawDeferredCorpus(clusters);
+            byte[] expected = capture("deferred-reference.png"); closeAndCheck();
+            Gdx.gl = Gdx.gl20 = (GL20)Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[]{GL20.class}, (proxy, method, args) -> {
+                check(Thread.currentThread() == owner, "A background Emoji worker called GL: " + method.getName());
+                try { return method.invoke(originalGl, args); }
+                catch (InvocationTargetException failure) { throw failure.getCause(); }
+            });
+            requireWorker[0] = true;
+            renderer = new UiEmojiRenderer(true); drawDeferredCorpus(clusters);
+            check(renderer.getResourceStats().textures == 0 && workerLookups.get() == 0,
+                "Deferred first draw must neither create textures nor look up files");
+            long deadline = System.nanoTime() + 10_000_000_000L;
+            int updates = 0;
+            while (renderer.pendingUploadCount() > 0) {
+                check(System.nanoTime() < deadline, "Deferred Emoji resources did not settle");
+                int before = renderer.getResourceStats().textures;
+                check(renderer.update(1) <= 1, "Deferred upload returned more than its budget");
+                check(renderer.getResourceStats().textures - before <= 1, "Deferred upload exceeded its texture budget");
+                drawDeferredCorpus(clusters); updates++;
+                if (renderer.pendingUploadCount() > 0) Thread.sleep(1);
+            }
+            check(workerLookups.get() > 0, "Deferred resources never reached the worker");
+            UiEmojiRenderer.ResourceStats stats = renderer.getResourceStats();
+            check(stats.atlasPages == 3 && stats.standaloneTextures == 1 && stats.fallbackTextures == 1,
+                "Deferred atlas, external asset or missing-asset fallback failed to resolve");
+            check(Arrays.equals(expected, capture("deferred-settled.png")), "Deferred pixels differ from synchronous Emoji pixels");
+            java.lang.reflect.Field field = UiEmojiRenderer.class.getDeclaredField("atlasTextures"); field.setAccessible(true);
+            @SuppressWarnings("unchecked") ObjectMap<Integer, Texture> textures = (ObjectMap<Integer, Texture>)field.get(renderer);
+            for (Texture texture : textures.values()) {
+                check(texture.isManaged(), "Deferred atlas lost Android context-restoration ownership");
+                check(!texture.getTextureData().isPrepared(), "Upload retained its decoded CPU Pixmap");
+            }
+            report.append("PASS deferred atlas/external/fallback pixels_exact=true render_thread_file_lookups=0 worker_lookups=")
+                .append(workerLookups.get()).append(" updates=").append(updates)
+                .append(" upload_budget=1 managed_atlas=true decoded_pixels_consumed=true\n");
+            closeAndCheck();
+        } finally { requireWorker[0] = false; Gdx.files = originalFiles; Gdx.gl = originalGl; Gdx.gl20 = originalGl20; }
+    }
+
+    private void drawDeferredCorpus(String[] clusters) {
+        ScreenUtils.clear(.1f, .15f, .2f, 1); batch.begin();
+        try {
+            for (int i = 0; i < clusters.length; i++) renderer.draw(batch, clusters[i], 40 + i * 140, 180, 74.25f, .83f);
+        } finally { batch.end(); }
     }
     private static String unknown(int index) {
         StringBuilder cluster = new StringBuilder().appendCodePoint(0x1faff);

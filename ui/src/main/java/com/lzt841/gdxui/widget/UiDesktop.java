@@ -68,8 +68,8 @@ public final class UiDesktop extends WidgetGroup {
         ui.requestRendering();
     }
 
-    @Override public void setBounds(float x, float y, float width, float height) {
-        super.setBounds(x, y, width, height);
+    @Override protected void sizeChanged() {
+        super.sizeChanged();
         for (UiWindow window : windows) window.desktopResized();
     }
 }

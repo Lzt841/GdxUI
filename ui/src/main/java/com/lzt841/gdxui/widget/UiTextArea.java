@@ -392,8 +392,8 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
 
     @Override protected void sizeChanged() {
         super.sizeChanged();
-        visualWidth = -1;
-        visualText = null;
+        // Width, text and font metrics already key the visual-line cache.
+        // A height-only resize changes the viewport, not any line geometry.
         // A compact/restored layout changes the visible row count. Re-clamp
         // the retained scroll position and synchronize any active IME caret.
         ensureCaretVisible();
@@ -541,14 +541,21 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         int row = visualRowAt(getHeight(), y, scrollLine, lines.size(), fontScale());
         VisualLine line = lines.get(row);
         int start = model.getSelectionStart(), end = model.getSelectionEnd();
-        if (start > line.end || end <= line.start) return false;
+        boolean newline = line.end < getText().length() && getText().charAt(line.end) == '\n';
+        if (!selectionOverlapsVisualLine(start, end, line.start, line.end, newline)) return false;
         float baseline = visualBaselineAt(getHeight(), row, scrollLine, fontScale());
         float bottom = textMarkerY(baseline, fontScale());
         if (y < bottom || y > bottom + textMarkerHeight(fontScale())) return false;
         float left = leftInset() - scrollX + line.xAt(Math.max(start, line.start));
         float right = leftInset() - scrollX + line.xAt(Math.min(end, line.end));
-        if (end > line.end && line.end < getText().length() && getText().charAt(line.end) == '\n') right += 7;
+        if (end > line.end && newline) right += 7;
         return x >= left && x < right;
+    }
+
+    /** Text ranges are half-open; a selected line separator still paints its own marker. */
+    static boolean selectionOverlapsVisualLine(int start, int end, int lineStart, int lineEnd, boolean newline) {
+        return start < end && (Math.max(start, lineStart) < Math.min(end, lineEnd)
+            || newline && start <= lineEnd && end > lineEnd);
     }
 
     /**
@@ -941,11 +948,12 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
             float rowY = baseline - FONT_SIZE * fontScale() * .82f;
             if (caretLogicalLine == line.logicalLine && isFocused())
                 ui.renderer().rect(batch, x + 1, rowY - 1, width - 2, lineHeight(), ui.theme().accent, alpha * .035f);
-            if (selStart != selEnd && selStart <= line.end && selEnd >= line.start) {
+            boolean newline = line.end < model.getText().length() && model.getText().charAt(line.end) == '\n';
+            if (selectionOverlapsVisualLine(selStart, selEnd, line.start, line.end, newline)) {
                 int a = Math.max(selStart, line.start), b = Math.min(selEnd, line.end);
                 float sx = textX + line.xAt(a);
                 float sw = line.xAt(b) - line.xAt(a);
-                if (selEnd > line.end && model.getText().length() > line.end && model.getText().charAt(line.end) == '\n') sw += 7;
+                if (selEnd > line.end && newline) sw += 7;
                 if (sw <= 0) sw = 7;
                 ui.renderer().roundRect(batch, sx, textMarkerY(baseline, fontScale()), sw, textMarkerHeight(fontScale()), 2, ui.theme().accent, alpha * .19f);
             }

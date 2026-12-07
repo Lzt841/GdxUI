@@ -29,14 +29,19 @@ import java.nio.charset.StandardCharsets;
 
 /** Shared UI typography with per-glyph incremental loading on supported platforms. */
 public final class UiFonts implements Disposable {
-    /** Largest single-frame GPU upload. A user can tune for a particular device. */
+    /** Maximum baked CJK pages and deferred Emoji textures uploaded per update, shared between both queues. */
     public int maxPagesPerUpdate = 1;
     /** Largest number of missing glyphs rasterized per frame when using a dynamic provider. */
     public int maxGlyphsPerUpdate = 8;
 
     private static volatile UiFontProvider defaultProvider;
 
-    private final BitmapFont regular, medium, mono;
+    private final BitmapFont regular;
+    // Medium and monospace faces are demand loaded for the default/provider
+    // constructors. Most applications render ordinary labels only; decoding
+    // and uploading two additional pages during context construction made the
+    // first frame wait even when those faces were never used.
+    private BitmapFont medium, mono;
     // The Noto source is much larger than the Latin faces. Load it only when
     // text actually needs a glyph outside the selected Latin face.
     private BitmapFont cjk;
@@ -65,10 +70,13 @@ public final class UiFonts implements Disposable {
     private final ObjectSet<Layout> changedLayouts = new ObjectSet<Layout>();
     private final ObjectSet<Layout> invalidatedLayouts = new ObjectSet<Layout>();
     private boolean unscopedMetricsChanged;
-    private final UiEmojiRenderer emojiRenderer = new UiEmojiRenderer();
+    // UI-owned emoji resources are uploaded after the first draw request so
+    // atlas index parsing and PNG/GL work do not block the initial frame.
+    private final UiEmojiRenderer emojiRenderer = new UiEmojiRenderer(true);
     private final GlyphLayout layout = new GlyphLayout();
     private final float referenceSize;
     private final boolean ownsFonts;
+    private final boolean lazyLatinFaces;
     private float scaleMultiplier = 1f;
     private float fallbackWidth;
     private float fallbackHeight;
@@ -98,12 +106,13 @@ public final class UiFonts implements Disposable {
             // sizes, where linear-only sampling exposed stair-stepped edges.
             referenceSize = 32f;
             regular = createProvided(provider, UiFontProvider.Face.REGULAR);
-            medium = createProvided(provider, UiFontProvider.Face.MEDIUM);
-            mono = createProvided(provider, UiFontProvider.Face.MONO);
+            medium = null;
+            mono = null;
             cjk = null;
-            allFonts.add(regular, medium, mono);
-            createdFonts.addAll(allFonts);
+            allFonts.add(regular);
+            createdFonts.add(regular);
             ownsFonts = true;
+            lazyLatinFaces = true;
             setFallbackMetrics(regular);
             return;
         }
@@ -113,11 +122,12 @@ public final class UiFonts implements Disposable {
         cjk = null;
         FileHandle latinFile = fontFile("gdxui/fonts/inter-regular.fnt");
         regular = loadEager(latinFile);
-        medium = loadLatin("inter-medium");
-        mono = loadLatin("jetbrains-mono");
-        allFonts.add(regular, medium, mono);
-        createdFonts.addAll(allFonts);
+        medium = null;
+        mono = null;
+        allFonts.add(regular);
+        createdFonts.add(regular);
         ownsFonts = true;
+        lazyLatinFaces = true;
         setFallbackMetrics(regular);
         loadPageIndex("gdxui/fonts/noto-sc-index.txt");
     }
@@ -134,6 +144,7 @@ public final class UiFonts implements Disposable {
         this.provider = null;
         this.referenceSize = referenceSize;
         this.ownsFonts = ownsFonts;
+        this.lazyLatinFaces = false;
         allFonts.add(regular, medium, mono);
         setFallbackMetrics(regular);
     }
@@ -234,10 +245,35 @@ public final class UiFonts implements Disposable {
     }
 
     public BitmapFont regular() { return regular; }
-    public BitmapFont medium() { return medium; }
-    public BitmapFont mono() { return mono; }
+    public BitmapFont medium() { return ensureMediumFont(); }
+    public BitmapFont mono() { return ensureMonoFont(); }
+
+    private BitmapFont ensureMediumFont() {
+        if (medium != null) return medium;
+        if (disposed) throw new IllegalStateException("Font collection is disposed");
+        if (!lazyLatinFaces) throw new IllegalStateException("Medium font is unavailable");
+        medium = provider == null ? loadLatin("inter-medium")
+            : createProvided(provider, UiFontProvider.Face.MEDIUM);
+        allFonts.add(medium);
+        createdFonts.add(medium);
+        mirrorLoadedCjkGlyphs(medium);
+        return medium;
+    }
+
+    private BitmapFont ensureMonoFont() {
+        if (mono != null) return mono;
+        if (disposed) throw new IllegalStateException("Font collection is disposed");
+        if (!lazyLatinFaces) throw new IllegalStateException("Monospace font is unavailable");
+        mono = provider == null ? loadLatin("jetbrains-mono")
+            : createProvided(provider, UiFontProvider.Face.MONO);
+        allFonts.add(mono);
+        createdFonts.add(mono);
+        mirrorLoadedCjkGlyphs(mono);
+        return mono;
+    }
     /** Shared colour emoji pipeline used by labels, fields, markdown and charts. */
     public UiEmojiRenderer emoji() { return emojiRenderer; }
+    void setEmojiPlaceholder(TextureRegion region) { emojiRenderer.setPlaceholderRegion(region); }
 
     /** Additional global scale used by UiMetrics; defaults to one. */
     public float getScaleMultiplier() { return scaleMultiplier; }
@@ -312,6 +348,7 @@ public final class UiFonts implements Disposable {
      * Dispose with this font collection or call {@link #releaseFont(BitmapFont)}.
      */
     public BitmapFont createMono(float size) {
+        if (disposed) throw new IllegalStateException("Font collection is disposed");
         if (size <= 0) throw new IllegalArgumentException("Font size must be positive");
         if (provider != null) {
             BitmapFont dynamic = createProvided(provider, UiFontProvider.Face.MONO);
@@ -319,33 +356,30 @@ public final class UiFonts implements Disposable {
             createdFonts.add(dynamic);
             allFonts.add(dynamic);
             monoFonts.add(dynamic);
-            if (cjk != null) {
-                for (BitmapFont.Glyph[] row : cjk.getData().glyphs) {
-                    if (row == null) continue;
-                    for (BitmapFont.Glyph glyph : row) {
-                        if (glyph != null && glyph.id >= 0x2E80) mirrorCjkGlyphToMonoFonts(glyph.id);
-                    }
-                }
-            }
+            // Existing editor fonts already received each delivered glyph.
+            // Initializing another editor only needs to fill its new font.
+            mirrorLoadedCjkGlyphs(dynamic);
             return dynamic;
         }
         BitmapFont font;
-        Array<TextureRegion> regions = new Array<TextureRegion>(mono.getRegions().size);
-        regions.addAll(mono.getRegions());
-        if (mono.getData().fontFile != null) {
-            font = new BitmapFont(new BitmapFont.BitmapFontData(mono.getData().fontFile, false), regions, false);
+        BitmapFont baseMono = ensureMonoFont();
+        Array<TextureRegion> regions = new Array<TextureRegion>(baseMono.getRegions().size);
+        regions.addAll(baseMono.getRegions());
+        if (baseMono.getData().fontFile != null) {
+            font = new BitmapFont(new BitmapFont.BitmapFontData(baseMono.getData().fontFile, false), regions, false);
         } else {
             font = new BitmapFont(new BitmapFont.BitmapFontData(), regions, false);
-            font.getData().setScale(mono.getScaleX(), mono.getScaleY());
+            font.getData().setScale(baseMono.getScaleX(), baseMono.getScaleY());
         }
         font.getData().setScale(size / referenceSize);
         font.setUseIntegerPositions(false);
-        for (BitmapFont.Glyph[] row : mono.getData().glyphs) {
+        for (BitmapFont.Glyph[] row : baseMono.getData().glyphs) {
             if (row == null) continue;
             for (BitmapFont.Glyph source : row) {
                 if (source == null || source.page < 0 || source.page >= regions.size) continue;
-                BitmapFont.Glyph clone = cloneGlyph(source, source.page,
-                    source.id >= 0x2E80);
+                // baseMono already contains the portable monospace baseline
+                // adjustment. An independent size/cache must preserve it once.
+                BitmapFont.Glyph clone = cloneGlyph(source, source.page, false);
                 font.getData().setGlyphRegion(clone, regions.get(clone.page));
                 font.getData().setGlyph(clone.id, clone);
             }
@@ -379,20 +413,23 @@ public final class UiFonts implements Disposable {
     public synchronized int pendingPageCount() { return pendingPages.size; }
     public synchronized int loadedPageCount() { return loadedPages.size; }
 
-    /** Load a bounded number of pre-baked CJK pages. Must be called on the GL/render thread. */
+    /** Loads incremental glyphs and bounded CJK/Emoji textures. Must be called on the GL/render thread. */
     public synchronized int update() {
-        if (disposed || draining || (provider == null && maxPagesPerUpdate <= 0)
-            || (provider != null && maxGlyphsPerUpdate <= 0)
-            || pendingGlyphs.size == 0 && pendingPages.size == 0) return 0;
+        if (disposed || draining) return 0;
+        boolean fontWork = (provider == null && maxPagesPerUpdate > 0 && pendingPages.size > 0)
+            || (provider != null && maxGlyphsPerUpdate > 0 && pendingGlyphs.size > 0);
+        boolean emojiWork = maxPagesPerUpdate > 0 && emojiRenderer.needsUpdate();
+        if (!fontWork && !emojiWork) return 0;
         assertRenderThread();
         int loaded = 0;
+        int pagesLoaded = 0;
         touchedFonts.clear();
         generatedCjkCodePoints.clear();
         deliveredCodePoints.clear();
         attemptedGlyphs.clear();
         draining = true;
         try {
-            if (provider != null) {
+            if (provider != null && maxGlyphsPerUpdate > 0) {
                 int attempted = 0;
                 while (attempted < maxGlyphsPerUpdate && pendingGlyphs.size > 0) {
                     GlyphRequest request = pendingGlyphs.removeFirst();
@@ -413,12 +450,20 @@ public final class UiFonts implements Disposable {
                     IntSet queued = requestedGlyphs.get(request.font);
                     if (queued != null) queued.remove(request.codePoint);
                 }
-            } else {
+            } else if (maxPagesPerUpdate > 0) {
                 while (loaded < maxPagesPerUpdate && pendingPages.size > 0) {
-                    loadPage(pendingPages.removeFirst().intValue());
-                    loaded++;
+                    // Keep the request and its requestedPages dedupe marker
+                    // together until load succeeds. A transient read/upload
+                    // failure must not strand an unloaded, unrequestable page.
+                    loadPage(pendingPages.first().intValue());
+                    pendingPages.removeFirst();
+                    loaded++; pagesLoaded++;
                 }
             }
+            // Requests created while drawing are observed on the next frame.
+            // Share the existing page budget so baked CJK and colour emoji
+            // uploads remain bounded together.
+            emojiRenderer.update(Math.max(0, maxPagesPerUpdate - pagesLoaded));
         } catch (RuntimeException | Error failure) {
             // A failed flush can leave CPU glyphs present but their page not uploaded.
             // Retry the entire batch before publishing metrics or retiring dependencies.
@@ -445,7 +490,7 @@ public final class UiFonts implements Disposable {
             for (FontTextCache cache : textCaches.values()) cache.glyphsDelivered(deliveredCodePoints);
         }
         if (pendingPages.size == 0 && pendingGlyphs.size == 0) pendingMeasurements.clear();
-        if (pendingPages.size > 0 || pendingGlyphs.size > 0) requestRendering();
+        if (pendingPages.size > 0 || pendingGlyphs.size > 0 || emojiRenderer.needsUpdate()) requestRendering();
         return loaded;
     }
 
@@ -518,10 +563,12 @@ public final class UiFonts implements Disposable {
         drawFont(regular, batch, text, x, top, size, color, alpha);
     }
     public void drawMedium(Batch batch, String text, float x, float top, float size, Color color, float alpha) {
-        drawFont(medium, batch, text, x, top, size, color, alpha);
+        if (emptyMeasurement(text, size) || alpha <= 0) return;
+        drawFont(ensureMediumFont(), batch, text, x, top, size, color, alpha);
     }
     public void drawMono(Batch batch, String text, float x, float top, float size, Color color, float alpha) {
-        drawFont(mono, batch, text, x, top, size, color, alpha);
+        if (emptyMeasurement(text, size) || alpha <= 0) return;
+        drawFont(ensureMonoFont(), batch, text, x, top, size, color, alpha);
     }
 
     private void drawFont(BitmapFont font, Batch batch, String value, float x, float top,
@@ -690,7 +737,7 @@ public final class UiFonts implements Disposable {
     }
 
     /** Requests missing glyphs from text held by a raw BitmapFont consumer such as an editor. */
-    public void requestMonoText(String value) { if (value != null) requestText(mono, value); }
+    public void requestMonoText(String value) { if (value != null && !value.isEmpty()) requestText(ensureMonoFont(), value); }
 
     private synchronized void queueGlyph(BitmapFont font, int codePoint) {
         if (disposed || font == null || codePoint < 0 || codePoint > Character.MAX_VALUE
@@ -729,24 +776,55 @@ public final class UiFonts implements Disposable {
 
     private void mirrorCjkGlyphToMonoFonts(int codePoint) {
         if (cjk == null) return;
-        BitmapFont.Glyph source = cachedGlyph(cjk, codePoint);
-        if (source == null) return;
-        Array<TextureRegion> sourceRegions = cjk.getRegions();
-        for (BitmapFont target : monoFonts) {
-            if (target == cjk || cachedGlyph(target, codePoint) != null || source.page < 0 || source.page >= sourceRegions.size) continue;
-            Array<TextureRegion> targetRegions = target.getRegions();
-            TextureRegion sourceRegion = sourceRegions.get(source.page);
-            int targetPage = targetRegions.indexOf(sourceRegion, true);
-            if (targetPage < 0) {
-                targetPage = targetRegions.size;
-                targetRegions.add(sourceRegion);
+        mirrorCjkGlyphToFont(mono, codePoint);
+        for (BitmapFont target : monoFonts) mirrorCjkGlyphToFont(target, codePoint);
+    }
+
+    private void mirrorLoadedCjkGlyphs(BitmapFont target) {
+        if (provider == null) {
+            // Portable pages are merged into regular rather than a separate
+            // CJK font. A face created later must reuse those loaded pages:
+            // requestGlyph deliberately does not enqueue an already loaded page.
+            for (BitmapFont.Glyph[] row : regular.getData().glyphs) {
+                if (row == null) continue;
+                for (BitmapFont.Glyph glyph : row) {
+                    if (glyph != null && loadedPages.contains(pageForCodePoint.get(glyph.id, -1)))
+                        mirrorGlyphToFont(regular, target, glyph.id, target == mono);
+                }
             }
-            BitmapFont.Glyph clone = cloneGlyph(source, targetPage, false);
-            // Dynamic sources use the same raster size, so retain their metrics.
-            // The portable 32px atlas adjustment in cloneGlyph does not apply here.
-            target.getData().setGlyphRegion(clone, sourceRegion);
-            target.getData().setGlyph(codePoint, clone);
+            return;
         }
+        if (cjk == null || target == null) return;
+        for (BitmapFont.Glyph[] row : cjk.getData().glyphs) {
+            if (row == null) continue;
+            for (BitmapFont.Glyph glyph : row) {
+                if (glyph != null && glyph.id >= 0x2E80) mirrorCjkGlyphToFont(target, glyph.id);
+            }
+        }
+    }
+
+    private void mirrorCjkGlyphToFont(BitmapFont target, int codePoint) {
+        mirrorGlyphToFont(cjk, target, codePoint, false);
+    }
+
+    private void mirrorGlyphToFont(BitmapFont sourceFont, BitmapFont target, int codePoint, boolean monoStyle) {
+        if (sourceFont == null || target == null || target == sourceFont) return;
+        BitmapFont.Glyph source = cachedGlyph(sourceFont, codePoint);
+        if (source == null) return;
+        Array<TextureRegion> sourceRegions = sourceFont.getRegions();
+        if (cachedGlyph(target, codePoint) != null || source.page < 0 || source.page >= sourceRegions.size) return;
+        Array<TextureRegion> targetRegions = target.getRegions();
+        TextureRegion sourceRegion = sourceRegions.get(source.page);
+        int targetPage = targetRegions.indexOf(sourceRegion, true);
+        if (targetPage < 0) {
+            targetPage = targetRegions.size;
+            targetRegions.add(sourceRegion);
+        }
+        BitmapFont.Glyph clone = cloneGlyph(source, targetPage, monoStyle);
+        // Dynamic sources use the same raster size, so retain their metrics.
+        // The portable 32px atlas adjustment in cloneGlyph does not apply here.
+        target.getData().setGlyphRegion(clone, sourceRegion);
+        target.getData().setGlyph(codePoint, clone);
     }
 
     private void drawDynamic(BitmapFont base, Batch batch, String value, float x, float baseline,
@@ -764,8 +842,8 @@ public final class UiFonts implements Disposable {
     }
 
     public float width(String value, float size) { if (size > 0) trackMeasurement(null, regular, value); return width(regular, value, size); }
-    public float mediumWidth(String value, float size) { if (size > 0) trackMeasurement(null, medium, value); return width(medium, value, size); }
-    public float monoWidth(String value, float size) { if (size > 0) trackMeasurement(null, mono, value); return width(mono, value, size); }
+    public float mediumWidth(String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMediumFont(); trackMeasurement(null, font, value); return width(font, value, size); }
+    public float monoWidth(String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMonoFont(); trackMeasurement(null, font, value); return width(font, value, size); }
 
     /**
      * Measures text and registers the layout that needs reflow when missing glyphs arrive.
@@ -774,20 +852,24 @@ public final class UiFonts implements Disposable {
      */
     public float width(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, regular, value); return width(regular, value, size); }
     /** Medium-face equivalent of {@link #width(Layout, String, float)}. */
-    public float mediumWidth(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, medium, value); return width(medium, value, size); }
+    public float mediumWidth(Layout owner, String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMediumFont(); if (owner != null) trackMeasurement(owner, font, value); return width(font, value, size); }
     /** Monospace equivalent of {@link #width(Layout, String, float)}. */
-    public float monoWidth(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, mono, value); return width(mono, value, size); }
+    public float monoWidth(Layout owner, String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMonoFont(); if (owner != null) trackMeasurement(owner, font, value); return width(font, value, size); }
 
     /** Pen movement including spaces and final side bearings, for adjacent text runs. */
     public float advance(String value, float size) { if (size > 0) trackMeasurement(null, regular, value); return advance(regular, value, size); }
-    public float mediumAdvance(String value, float size) { if (size > 0) trackMeasurement(null, medium, value); return advance(medium, value, size); }
-    public float monoAdvance(String value, float size) { if (size > 0) trackMeasurement(null, mono, value); return advance(mono, value, size); }
+    public float mediumAdvance(String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMediumFont(); trackMeasurement(null, font, value); return advance(font, value, size); }
+    public float monoAdvance(String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMonoFont(); trackMeasurement(null, font, value); return advance(font, value, size); }
     /** Pen advance with the same layout dependency contract as {@link #width(Layout, String, float)}. */
     public float advance(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, regular, value); return advance(regular, value, size); }
     /** Medium-face equivalent of {@link #advance(Layout, String, float)}. */
-    public float mediumAdvance(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, medium, value); return advance(medium, value, size); }
+    public float mediumAdvance(Layout owner, String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMediumFont(); if (owner != null) trackMeasurement(owner, font, value); return advance(font, value, size); }
     /** Monospace equivalent of {@link #advance(Layout, String, float)}. */
-    public float monoAdvance(Layout owner, String value, float size) { if (owner != null && size > 0) trackMeasurement(owner, mono, value); return advance(mono, value, size); }
+    public float monoAdvance(Layout owner, String value, float size) { if (emptyMeasurement(value, size)) return 0; BitmapFont font = ensureMonoFont(); if (owner != null) trackMeasurement(owner, font, value); return advance(font, value, size); }
+
+    private static boolean emptyMeasurement(String value, float size) {
+        return value == null || value.isEmpty() || size <= 0;
+    }
 
     private void trackMeasurement(Layout owner, BitmapFont font, String value) {
         if (value == null || value.isEmpty() || disposed) return;
@@ -853,12 +935,16 @@ public final class UiFonts implements Disposable {
 
     /** Grapheme caret positions using the same medium face as bold rendered text. */
     public float[] mediumCaretAdvances(String value, int[] boundaries, float size) {
-        return caretAdvances(medium, value, boundaries, size);
+        if (boundaries == null || boundaries.length == 0) return new float[] {0};
+        if (emptyMeasurement(value, size)) return new float[boundaries.length];
+        return caretAdvances(ensureMediumFont(), value, boundaries, size);
     }
 
     /** Grapheme caret positions using the same monospace face as code. */
     public float[] monoCaretAdvances(String value, int[] boundaries, float size) {
-        return caretAdvances(mono, value, boundaries, size);
+        if (boundaries == null || boundaries.length == 0) return new float[] {0};
+        if (emptyMeasurement(value, size)) return new float[boundaries.length];
+        return caretAdvances(ensureMonoFont(), value, boundaries, size);
     }
 
     private float[] caretAdvances(BitmapFont base, String value, int[] boundaries, float size) {
@@ -1070,12 +1156,14 @@ public final class UiFonts implements Disposable {
 
     /** Computes a visually centered BitmapFont.draw y origin for medium text. */
     public float centeredMediumBaseline(float y, float height, float size) {
-        return centeredBaseline(medium, y, height, size);
+        if (size == 0) return y + height * .5f;
+        return centeredBaseline(ensureMediumFont(), y, height, size);
     }
 
     /** Computes a visually centered BitmapFont.draw y origin for monospace text. */
     public float centeredMonoBaseline(float y, float height, float size) {
-        return centeredBaseline(mono, y, height, size);
+        if (size == 0) return y + height * .5f;
+        return centeredBaseline(ensureMonoFont(), y, height, size);
     }
 
     private float centeredBaseline(BitmapFont font, float y, float height, float size) {

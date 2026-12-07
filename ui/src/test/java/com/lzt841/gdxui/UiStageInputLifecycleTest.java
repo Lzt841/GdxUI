@@ -119,6 +119,37 @@ class UiStageInputLifecycleTest {
         withStage(f -> { f.stage.dispose(); assertEquals(0, f.batchDisposals[0]); });
     }
 
+    @Test void onlyTheSourceFieldKeepsItsSelectionVisibleWhileAContextMenuOwnsFocus() {
+        withStage(f -> {
+            UiTextField first = new UiTextField(f.ui).text("first value"), second = new UiTextField(f.ui).text("second value");
+            f.stage.addActor(first); f.stage.addActor(second);
+            first.setSelection(5, 0); second.setSelection(0, 6);
+            assertTrue(f.stage.setKeyboardFocus(first));
+            assertTrue(selectionVisible(first)); assertFalse(selectionVisible(second));
+            UiOverlays.ContextMenu firstMenu = f.ui.overlays().contextMenu(40, 180,
+                UiOverlays.MenuItem.action("Copy", () -> { }));
+            assertFalse(first.isFocused());
+            assertTrue(selectionVisible(first)); assertFalse(selectionVisible(second));
+            firstMenu.close();
+            assertSame(first, f.stage.getKeyboardFocus()); assertEquals("first", first.selectedText());
+            assertEquals(0, first.getCaretPosition()); assertEquals(5, first.model().getAnchor());
+
+            assertTrue(f.stage.setKeyboardFocus(second));
+            UiOverlays.ContextMenu secondMenu = f.ui.overlays().contextMenu(40, 180,
+                UiOverlays.MenuItem.action("Copy", () -> { }));
+            assertFalse(selectionVisible(first)); assertTrue(selectionVisible(second));
+            secondMenu.close();
+            assertSame(second, f.stage.getKeyboardFocus()); assertEquals("second", second.selectedText());
+        });
+    }
+
+    private static boolean selectionVisible(UiTextField field) {
+        try {
+            java.lang.reflect.Method method = UiTextField.class.getDeclaredMethod("selectionVisible");
+            method.setAccessible(true); return (Boolean)method.invoke(field);
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+    }
+
     private static Actor editor(UiContext ui, boolean multiline) { return multiline ? new UiTextArea(ui).text("original") : new UiTextField(ui).text("original"); }
     private static void open(Actor editor) { if (editor instanceof UiTextField) ((UiTextField)editor).requestNativeInput(); else ((UiTextArea)editor).requestNativeInput(); }
     private static String text(Actor editor) { return editor instanceof UiTextField ? ((UiTextField)editor).getText() : ((UiTextArea)editor).getText(); }
@@ -127,7 +158,8 @@ class UiStageInputLifecycleTest {
     private static void withStage(Consumer<Fixture> test) {
         Application previousApp = Gdx.app; Graphics previousGraphics = Gdx.graphics; Input previousInput = Gdx.input; Files previousFiles = Gdx.files;
         try {
-            Gdx.graphics = null;
+            Gdx.graphics = proxy(Graphics.class, (method, args) ->
+                method.equals("getWidth") || method.equals("getHeight") ? 800 : null);
             Gdx.app = proxy(Application.class, (method, args) -> method.equals("getType") ? Application.ApplicationType.Android : null);
             Gdx.input = proxy(Input.class, (method, args) -> null);
             Gdx.files = proxy(Files.class, (method, args) -> null);
@@ -165,7 +197,10 @@ class UiStageInputLifecycleTest {
         final UiContext ui = NoGlUiContext.create(); final int[] batchDisposals = {0};
         final Batch batch = proxy(Batch.class, (method, args) -> { if (method.equals("dispose")) batchDisposals[0]++; return null; });
         final RecordingAdapter adapter = new RecordingAdapter(); final UiStage stage;
-        Fixture() { ui.setTextInputAdapter(adapter); stage = stage(ui, batch); }
+        Fixture() {
+            ui.setWindowInsets(0, 0, 0, 0, 0);
+            ui.setTextInputAdapter(adapter); stage = stage(ui, batch);
+        }
     }
     private static final class RecordingAdapter implements UiTextInputAdapter {
         Session live;

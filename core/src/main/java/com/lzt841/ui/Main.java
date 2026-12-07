@@ -19,6 +19,7 @@ public class Main extends UiApplication {
         gallery = createGallery(ui);
         gallery.setFillParent(true);
         stage.content().addActor(gallery);
+        stage.onBack(() -> gallery != null && gallery.navigateBack());
     }
 
     /** Creates the gallery after platform-specific page registration can be applied. */

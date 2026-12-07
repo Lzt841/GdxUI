@@ -280,7 +280,13 @@ public class UiTreeSelect extends UiButton {
     @Override public UiTreeSelect variant(Variant variant) { super.variant(variant); return this; }
     @Override public UiTreeSelect onClick(Runnable listener) { super.onClick(listener); return this; }
 
-    private final class Popup extends WidgetGroup implements UiKeyboardCapture {
+    private final class Popup extends WidgetGroup implements UiKeyboardCapture, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            close();
+            return true;
+        }
+
         final Stage ownerStage;
         final Actor previousFocus, previousScroll;
         final UiPanel panel = new UiPanel(ui);

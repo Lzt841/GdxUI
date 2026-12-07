@@ -75,10 +75,15 @@ jobs:
             -I tools/component-expansion-qa.gradle \
             -I tools/table-viewport-performance-qa.gradle \
             -I tools/gallery-retention-qa.gradle \
+            -I tools/font-dependency-qa.gradle \
+            -I tools/emoji-residency-qa.gradle \
+            -I tools/startup-performance-qa.gradle \
             -I tools/packaged-showcase-qa.gradle \
             :lwjgl3:componentExpansionQa :lwjgl3:tableViewportQa :lwjgl3:galleryRetentionQa \
+            :lwjgl3:fontDependencyQa :lwjgl3:startupPerformanceQa \
+            :lwjgl3:emojiResidencyQa \
             :lwjgl3:packagedShowcaseQa :lwjgl3:packagedComponentExpansionQa \
-            -PdesktopOnly=true -PtableViewportLabel=ci \
+            -PdesktopOnly=true -PtableViewportLabel=ci -PstartupScene=emoji -PstartupLabel=ci \
             '-Dorg.gradle.jvmargs=-Xms64m -Xmx512m -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8' \
             --console=plain --max-workers=1
       - name: Upload GL captures and interaction reports

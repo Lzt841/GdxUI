@@ -173,6 +173,27 @@ public final class FontDependencyQaLauncher extends ApplicationAdapter {
             && revision(english) == englishRevision, "Bitmap page delivery remeasures only the affected Chinese branch");
         check(Math.abs(chinese.getPrefWidth() - ui.fonts().width(null, CHINESE, 13.37f)) < .001f,
             "Bitmap Chinese reflow uses loaded page metrics");
+        BitmapFont regular = ui.fonts().regular();
+        BitmapFont medium = ui.fonts().medium(), mono = ui.fonts().mono();
+        BitmapFont editorFont = ui.fonts().createMono(17);
+        try {
+            for (int i = 0; i < CHINESE.length(); i++) {
+                char point = CHINESE.charAt(i);
+                BitmapFont.Glyph source = regular.getData().getGlyph(point);
+                BitmapFont.Glyph mediumGlyph = medium.getData().getGlyph(point);
+                BitmapFont.Glyph monoGlyph = mono.getData().getGlyph(point);
+                check(source != null && mediumGlyph != null && monoGlyph != null,
+                    "Late-created bitmap faces inherit loaded CJK glyph U+" + Integer.toHexString(point));
+                check(regular.getRegions().get(source.page) == medium.getRegions().get(mediumGlyph.page)
+                    && regular.getRegions().get(source.page) == mono.getRegions().get(monoGlyph.page),
+                    "Late-created bitmap faces share the existing CJK texture region");
+                check(mediumGlyph.yoffset == source.yoffset && monoGlyph.yoffset == source.yoffset + 2,
+                    "Late-created bitmap faces preserve their CJK baseline adjustment");
+                BitmapFont.Glyph editorGlyph = editorFont.getData().getGlyph(point);
+                check(editorGlyph != null && editorGlyph.yoffset == monoGlyph.yoffset,
+                    "Independent editor font preserves the base monospace CJK baseline exactly once");
+            }
+        } finally { ui.fonts().releaseFont(editorFont); }
         paint(ENGLISH, false, 24.25f, Color.WHITE);
         check(builds == ui.fonts().getTextGeometryBuildCount(), "Whole bitmap page delivery retains English geometry");
         check(Arrays.equals(englishPixels, pixels("bitmap-after-page.png")), "Bitmap English pixels stay exact after page delivery");

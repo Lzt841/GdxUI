@@ -34,6 +34,9 @@ public final class UiContext implements Disposable {
         this.theme = theme;
         this.fonts = fonts;
         renderer = new UiRenderer();
+        // Reuse the already uploaded UI white pixel for a neutral, transient
+        // emoji outline while the deferred colour atlas is being prepared.
+        fonts.setEmojiPlaceholder(renderer.white());
         metrics = new UiMetrics(new UiMetrics.Listener() {
             @Override public void uiScaleChanged(float scale) {
                 if (UiContext.this.stage != null) UiContext.this.stage.setUiScale(scale);

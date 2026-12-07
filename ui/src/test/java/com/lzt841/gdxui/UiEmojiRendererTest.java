@@ -1,12 +1,20 @@
 package com.lzt841.gdxui;
 
 import com.badlogic.gdx.utils.ObjectMap;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Files;
+import com.badlogic.gdx.Graphics;
+import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import org.junit.jupiter.api.Test;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
@@ -14,10 +22,145 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UiEmojiRendererTest {
+    @Test void pendingDecoderDoesNotBusyWakeNonContinuousRenderingOrReadFiles() {
+        Files oldFiles = Gdx.files;
+        Graphics oldGraphics = Gdx.graphics;
+        GL20 oldGl = Gdx.gl;
+        java.util.ArrayDeque<Runnable> work = new java.util.ArrayDeque<Runnable>();
+        java.util.concurrent.atomic.AtomicInteger wakes = new java.util.concurrent.atomic.AtomicInteger();
+        Gdx.files = null;
+        Gdx.gl = (GL20)java.lang.reflect.Proxy.newProxyInstance(GL20.class.getClassLoader(),
+            new Class<?>[]{GL20.class}, (proxy, method, args) -> { throw new AssertionError("Unexpected GL call"); });
+        Gdx.graphics = (Graphics)java.lang.reflect.Proxy.newProxyInstance(Graphics.class.getClassLoader(),
+            new Class<?>[]{Graphics.class}, (proxy, method, args) -> {
+                if ("requestRendering".equals(method.getName())) wakes.incrementAndGet();
+                return null;
+            });
+        UiEmojiRenderer renderer = new UiEmojiRenderer(true, work::add);
+        try {
+            renderer.draw(null, "😀", 0, 0, 13, 1);
+            assertTrue(renderer.needsUpdate());
+            assertEquals(0, renderer.update(1));
+            assertEquals(1, work.size()); assertFalse(renderer.needsUpdate());
+            int before = wakes.get();
+            for (int i = 0; i < 100; i++) {
+                renderer.draw(null, "😀", 0, 0, 13, 1);
+                assertEquals(0, renderer.update(1));
+            }
+            assertEquals(before, wakes.get(), "Only worker completion should wake pending IO");
+            assertEquals(1, work.size());
+        } finally { renderer.dispose(); Gdx.files = oldFiles; Gdx.graphics = oldGraphics; Gdx.gl = oldGl; }
+    }
+
+    @Test void deferredKnownAtlasAndStandaloneRequestsDoNotProbeFilesFromDraw() throws Exception {
+        Files oldFiles = Gdx.files; Graphics oldGraphics = Gdx.graphics; GL20 oldGl = Gdx.gl;
+        Gdx.files = null; Gdx.graphics = null; Gdx.gl = null;
+        UiEmojiRenderer renderer = new UiEmojiRenderer(true);
+        try {
+            setField(renderer, "atlasIndexLoaded", true);
+            @SuppressWarnings("unchecked") ObjectMap<String, UiEmojiRenderer.AtlasEntry> index =
+                (ObjectMap<String, UiEmojiRenderer.AtlasEntry>)field(renderer, "atlasEntries");
+            index.put("1f600", new UiEmojiRenderer.AtlasEntry(0, 2, 2));
+            renderer.draw(null, "😀", 0, 0, 13, 1);
+            renderer.draw(null, "⚠\u200d🫿", 0, 0, 13, 1);
+            assertEquals(2, renderer.pendingUploadCount()); assertEquals(0, renderer.getResourceStats().textures);
+        } finally { renderer.dispose(); Gdx.files = oldFiles; Gdx.graphics = oldGraphics; Gdx.gl = oldGl; }
+    }
+
+    @Test void deferredFirstDrawQueuesAtlasIndexWithoutTouchingFilesOrGl() {
+        com.badlogic.gdx.Files files = Gdx.files;
+        GL20 gl = Gdx.gl, gl20 = Gdx.gl20;
+        Gdx.files = null; Gdx.gl = Gdx.gl20 = null;
+        UiEmojiRenderer renderer = new UiEmojiRenderer(true);
+        try {
+            assertEquals(13, renderer.draw(null, "😀", 0, 0, 13, 1));
+            assertEquals(1, renderer.pendingUploadCount());
+            assertEquals(0, renderer.getResourceStats().textures,
+                "The initial draw must not decode or upload even the procedural fallback texture");
+        } finally {
+            renderer.dispose(); Gdx.files = files; Gdx.gl = gl; Gdx.gl20 = gl20;
+        }
+    }
+
+    @Test void resolvedSharedFallbackReplacesADeferredPlaceholder() throws Exception {
+        UiEmojiRenderer renderer = new UiEmojiRenderer(true);
+        String cluster = "😀";
+        int kind = UiEmojiRenderer.fallbackKind(cluster.codePointAt(0));
+        Object[] fallbacks = (Object[])field(renderer, "fallbacks");
+        Class<?> entryType = Class.forName(UiEmojiRenderer.class.getName() + "$Entry");
+        Constructor<?> constructor = entryType.getDeclaredConstructor(); constructor.setAccessible(true);
+        Object shared = constructor.newInstance();
+        TextureRegion region = new TextureRegion();
+        setField(shared, "region", region);
+        fallbacks[kind] = shared;
+
+        Object placeholder = fallbackEntry(renderer, cluster, true);
+        assertTrue((Boolean)field(placeholder, "deferred"));
+        assertSame(region, field(placeholder, "region"));
+        assertSame(shared, fallbackAfterLookup(renderer, cluster),
+            "Once uploaded, the pooled fallback must become a final lookup result");
+
+        // This fixture's TextureRegion has no GL texture; release the synthetic
+        // entry before normal disposal, which owns only real uploaded textures.
+        fallbacks[kind] = null;
+        renderer.dispose();
+    }
+
+    @Test void staleAtlasPageFallsBackToBoundedProceduralRequest() throws Exception {
+        Files oldFiles = Gdx.files;
+        Graphics oldGraphics = Gdx.graphics;
+        GL20 oldGl = Gdx.gl, oldGl20 = Gdx.gl20;
+        Gdx.files = (Files)java.lang.reflect.Proxy.newProxyInstance(Files.class.getClassLoader(),
+            new Class<?>[]{Files.class}, (proxy, method, args) -> {
+                if ("internal".equals(method.getName()) || "classpath".equals(method.getName()))
+                    return new com.badlogic.gdx.files.FileHandle("missing-emoji-test-resource") {
+                        @Override public boolean exists() { return false; }
+                    };
+                return null;
+            });
+        Gdx.graphics = null; Gdx.gl = Gdx.gl20 = null;
+        UiEmojiRenderer renderer = new UiEmojiRenderer(true);
+        try {
+            setField(renderer, "atlasIndexLoaded", true);
+            @SuppressWarnings("unchecked") ObjectMap<String, UiEmojiRenderer.AtlasEntry> entries =
+                (ObjectMap<String, UiEmojiRenderer.AtlasEntry>)field(renderer, "atlasEntries");
+            entries.put("1f600", new UiEmojiRenderer.AtlasEntry(0, 2, 2));
+            assertEquals(13, renderer.draw(null, "😀", 0, 0, 13, 1));
+            assertTrue(renderer.pendingUploadCount() > 0,
+                "A missing indexed atlas page must queue a procedural fallback instead of stalling");
+            assertEquals(0, renderer.getResourceStats().textures,
+                "The procedural fallback GPU texture remains deferred");
+        } finally {
+            renderer.dispose(); Gdx.files = oldFiles; Gdx.graphics = oldGraphics;
+            Gdx.gl = oldGl; Gdx.gl20 = oldGl20;
+        }
+    }
+
+    @Test void oversizedClustersAfterTheIndexLoadsStillQueueABoundedFallback() throws Exception {
+        Files oldFiles = Gdx.files;
+        Graphics oldGraphics = Gdx.graphics;
+        GL20 oldGl = Gdx.gl;
+        Gdx.files = null; Gdx.graphics = null; Gdx.gl = null;
+        UiEmojiRenderer renderer = new UiEmojiRenderer(true);
+        try {
+            setField(renderer, "atlasIndexLoaded", true);
+            StringBuilder cluster = new StringBuilder("😀");
+            for (int i = 0; i < 130; i++) cluster.append('\u200d').append("😀");
+            for (int i = 0; i < 100; i++) renderer.draw(null, cluster.toString(), 0, 0, 13, 1);
+            assertEquals(1, renderer.pendingUploadCount(), "Oversized requests share their fixed fallback kind");
+            assertEquals(0, renderer.getResourceStats().cachedClusters);
+            renderer.dispose();
+            assertEquals(0, renderer.pendingUploadCount());
+        } finally {
+            renderer.dispose(); Gdx.files = oldFiles; Gdx.graphics = oldGraphics; Gdx.gl = oldGl;
+        }
+    }
+
     @Test void diagnosticsStartEmptyAndDisposePreventsNewRetainedEntries() {
         UiEmojiRenderer renderer = new UiEmojiRenderer();
         UiEmojiRenderer.ResourceStats empty = renderer.getResourceStats();
@@ -79,6 +222,7 @@ class UiEmojiRendererTest {
     @Test void atlasIndexStillRejectsMalformedRowsAndDuplicateKeys() {
         for (String index : new String[]{"1f600 0 2", "1f600 0 2 2 extra", "1f600 page 2 2",
             "1f600 -1 2 2", "1f600 0 -1 2", "1f600 0 2 -1", "1f600 0 953 2", "1f600 0 2 953",
+            "1f600 0 2147483647 2", "1f600 0 2 2147483647", "1f600 0 -2147483649 2",
             "1f600 0 2 2\n1f600 1 78 2"}) {
             assertThrows(IllegalArgumentException.class, () -> UiEmojiRenderer.parseAtlasIndex(index), index);
         }
@@ -191,6 +335,21 @@ class UiEmojiRendererTest {
             while ((line = reader.readLine()) != null) text.append(line).append('\n');
         }
         return UiEmojiRenderer.parseAtlasIndex(text.toString());
+    }
+
+    private static Object fallbackEntry(UiEmojiRenderer renderer, String cluster, boolean deferred) throws Exception {
+        Method method = UiEmojiRenderer.class.getDeclaredMethod("fallbackEntry", String.class, boolean.class);
+        method.setAccessible(true); return method.invoke(renderer, cluster, deferred);
+    }
+    private static Object fallbackAfterLookup(UiEmojiRenderer renderer, String cluster) throws Exception {
+        Method method = UiEmojiRenderer.class.getDeclaredMethod("fallbackAfterLookup", String.class);
+        method.setAccessible(true); return method.invoke(renderer, cluster);
+    }
+    private static Object field(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(target);
+    }
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name); field.setAccessible(true); field.set(target, value);
     }
 
     private static String fromKey(String key) {

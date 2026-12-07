@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 — 2026-12-08
+
+- Add a platform-neutral `UiStage.back()` contract and `UiBackHandler` surfaces. Menus, dialogs and picker popups consume one back action at a time, discard unconfirmed drafts safely, preserve focus restoration and reject stale popup instances.
+- Add `UiAndroidBackHandler` for Android API 21+, preserving the existing libGDX input chain and BACK catch setting. Android predictive-back callbacks are routed to the render thread before Scene2D state changes; unhandled events use an Android UI-thread fallback.
+- Connect the Android showcase to system back and add bounded page history so an unhandled back action returns to the previous gallery page before leaving the Activity.
+- Add JVM and Android instrumentation coverage for stacked transient UI, native editor precedence, focus vetoes, predictive-back thread routing, legacy hardware keys, fallback disposal and input-state restoration.
+- Parse the bundled 4,025-entry emoji atlas index in one pass, avoiding per-line regex arrays and temporary field strings; reject integer and coordinate overflow while preserving every atlas key and position.
+- Read and decode UI-owned Emoji index/PNG resources on a shared worker, retain one-em placeholders using the existing UI texture, upload ready managed textures within the baked CJK page budget, and release late CPU results without blocking disposal. Keep one prepared image per renderer and wake non-continuous rendering on completion. Standalone renderer instances and libGDX's GWT executor retain synchronous behavior.
+- Retain failed portable CJK page requests for retry, avoid deferred font creation for empty/invisible operations, and copy existing CJK glyphs only into the newly created editor font.
+- Use half-open multiline selection ranges across wrapped/newline boundaries, retain field selection only for its own context menu, and reuse wrapped line geometry during height-only resizing.
+- Create medium and monospace fonts only on first use; share already-loaded portable CJK pages with late-created faces and preserve the monospace CJK baseline exactly once in independent editor fonts.
+- Keep window content in sync through every size/minimize/restore path without duplicate layouts; ignore unchanged scroll-pane options and preserve unconsumed wheel input at scroll limits.
+- Keep child-editor navigation keys out of splitter shortcuts, release splitter drag state on hide/disable/detach, reject non-finite native resize hit widths, and correct the code editor's native IME caret rectangle by one row.
+- Ignore queued platform-back callbacks after Stage disposal and prevent disposed font collections from allocating deferred faces.
+- Record sixth-round parser and actual-GL first-frame results, including the remaining later-frame decode/upload stalls. FreeType raster size, hinting, gamma and sampling parameters remain unchanged.
+
 ## 1.2.0 — 2026-12-07
 
 - Reuse immutable candidate snapshots and navigation indices when a changed command/option query still matches every candidate, while preserving focus vetoes, input retirement and rollback.

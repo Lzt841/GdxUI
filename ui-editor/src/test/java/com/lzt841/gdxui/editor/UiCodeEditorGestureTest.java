@@ -1,6 +1,7 @@
 package com.lzt841.gdxui.editor;
 
 import com.badlogic.gdx.Application;
+import com.badlogic.gdx.math.Rectangle;
 import com.lzt841.editor.input.CodeEditorInteractionMode;
 import com.lzt841.gdxui.UiTextHandleStyle;
 import org.junit.Test;
@@ -45,6 +46,14 @@ public class UiCodeEditorGestureTest {
 
     @Test public void codeTextBaselineUsesTheLowerRowPosition() {
         assertEquals(-6f, UiCodeEditor.codeTextBaselineOffset(), .001f);
+    }
+
+    @Test public void nativeCaretBoundsUseTheCurrentCodeRowBottom() {
+        Rectangle bounds = UiCodeEditor.codeCaretBounds(new Rectangle(), 48, 120, 17);
+        assertEquals(48, bounds.x, .001f);
+        assertEquals(120, bounds.y, .001f);
+        assertEquals(1, bounds.width, .001f);
+        assertEquals(17, bounds.height, .001f);
     }
 
     @Test public void compactFindReplacementFieldStopsBeforeTheActionButtons() {

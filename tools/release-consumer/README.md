@@ -4,8 +4,8 @@ This is an independent Gradle build, with no project dependencies or composite
 build substitution. It compiles actual public API calls against all nine GdxUI
 publications and resolves each platform's complete runtime dependency graph.
 The desktop consumer compiles all thirty components and layouts introduced in
-1.2.0, alongside the earlier APIs, asynchronous file reads, batched tree updates
-and Emoji resource diagnostics. Android and iOS compile representative portable
+1.2.0, alongside the 1.3.0 Android back navigation API, earlier APIs, asynchronous
+file reads, batched tree updates and Emoji resource diagnostics. Android and iOS compile representative portable
 controls through their platform adapters' transitive core dependency.
 The source classes are compile-only: verification never starts a window, creates
 GL resources, launches RoboVM, or requires an Android emulator.
@@ -15,7 +15,7 @@ platform 35 are required; set `ANDROID_HOME` or provide an ignored
 `tools/release-consumer/local.properties` containing `sdk.dir`.
 
 ```powershell
-.\gradlew.bat -p tools/release-consumer verifyReleaseConsumer '-PreleaseVersion=v1.2.0'
+.\gradlew.bat -p tools/release-consumer verifyReleaseConsumer '-PreleaseVersion=v1.3.0'
 ```
 
 The default group is `com.github.Lzt841.GdxUI`, with modules resolved exclusively
@@ -24,7 +24,7 @@ repository before publishing, pass its absolute path or a repository URL:
 
 ```powershell
 .\gradlew.bat -p tools/release-consumer verifyReleaseConsumer `
-  '-PreleaseVersion=v1.2.0' `
+  '-PreleaseVersion=v1.3.0' `
   '-PpublicationRepository=D:\Project\GdxUI\build\release-repository'
 ```
 

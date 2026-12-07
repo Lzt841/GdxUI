@@ -4,8 +4,10 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.Cursor;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.WidgetGroup;
 import com.badlogic.gdx.scenes.scene2d.utils.Layout;
@@ -46,6 +48,7 @@ public class UiSplitPane extends WidgetGroup implements UiCursorTarget, UiGestur
             }
             @Override public void touchDragged(InputEvent event, float x, float y, int pointer) {
                 if (pointer != activePointer) return;
+                if (!isTreeVisible()) { cancelDrag(true); return; }
                 if (gesturePending) {
                     float dx = x - downX, dy = y - downY;
                     if (dx * dx + dy * dy < 36f) return;
@@ -79,6 +82,7 @@ public class UiSplitPane extends WidgetGroup implements UiCursorTarget, UiGestur
                 if (pointer == -1 && hovered) { hovered = false; ui.requestRendering(); }
             }
             @Override public boolean keyDown(InputEvent event, int keycode) {
+                if (event.getTarget() != UiSplitPane.this) return false;
                 if (keycode == Input.Keys.LEFT || keycode == Input.Keys.DOWN) { setRatio(ratio - .02f); return true; }
                 if (keycode == Input.Keys.RIGHT || keycode == Input.Keys.UP) { setRatio(ratio + .02f); return true; }
                 if (keycode == Input.Keys.PAGE_DOWN) { setRatio(ratio - .1f); return true; }
@@ -112,6 +116,38 @@ public class UiSplitPane extends WidgetGroup implements UiCursorTarget, UiGestur
     private boolean isDividerHit(float localX, float localY) {
         return localY >= 0 && localY < getHeight()
             && Math.abs(localX - splitX()) <= HANDLE_HIT_WIDTH * .5f;
+    }
+    private boolean isTreeVisible() {
+        for (Actor actor = this; actor != null; actor = actor.getParent()) if (!actor.isVisible()) return false;
+        return true;
+    }
+    private void cancelDrag(boolean cancelTouchFocus) {
+        boolean active = activePointer != -1;
+        activePointer = -1;
+        dragging = false;
+        gesturePending = false;
+        if (active && cancelTouchFocus && getStage() != null) getStage().cancelTouchFocus(this);
+        if (active) ui.requestRendering();
+    }
+    @Override public void setVisible(boolean visible) {
+        if (!visible) cancelDrag(true);
+        super.setVisible(visible);
+    }
+    @Override public void setTouchable(Touchable touchable) {
+        if (touchable == Touchable.disabled) cancelDrag(true);
+        super.setTouchable(touchable);
+    }
+    @Override protected void setStage(Stage stage) {
+        if (getStage() != stage) cancelDrag(true);
+        super.setStage(stage);
+    }
+    @Override protected void setParent(Group parent) {
+        if (getParent() != parent) cancelDrag(true);
+        super.setParent(parent);
+    }
+    @Override public void act(float delta) {
+        if (!isTreeVisible()) cancelDrag(true);
+        super.act(delta);
     }
     public UiSplitPane minimumPaneWidth(float minimum) { this.minimum = Math.max(0, minimum); invalidate(); return this; }
     private float splitX() { float min = Math.min(minimum, getWidth() / 2); return Math.max(min, Math.min(getWidth() - min, getWidth() * ratio)); }

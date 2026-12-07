@@ -205,7 +205,13 @@ public final class UiDateTimePicker extends UiButton {
     @Override public float getPrefWidth() { return rangeSelection ? 300 : mode == Mode.DATE_TIME ? 224 : 176; }
     @Override public float getPrefHeight() { return UiTokens.HEIGHT_CONTROL; }
 
-    private final class Popup extends WidgetGroup implements UiKeyboardCapture {
+    private final class Popup extends WidgetGroup implements UiKeyboardCapture, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            close();
+            return true;
+        }
+
         private static final float DAY_HEIGHT = 44;
         private final float panelWidth = 340;
         private final float basePanelHeight = mode == Mode.TIME ? 260 : mode == Mode.DATE_TIME ? 504 : mode == Mode.MONTH || mode == Mode.YEAR ? 380 : 424;

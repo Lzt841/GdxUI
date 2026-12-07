@@ -54,7 +54,7 @@ public final class EmojiIndexPerformanceProbe {
         StringBuilder report = new StringBuilder("variant\tentries\tmedian_ms\tp95_ms\tmedian_allocated_bytes_per_parse\n");
         for (int variant = 0; variant < 2; variant++) {
             Arrays.sort(nanos[variant]); Arrays.sort(allocations[variant]);
-            report.append(variant == 0 ? "previous-per-row-regex" : "shared-regex").append('\t').append(actual.size)
+            report.append(variant == 0 ? "previous-per-row-regex" : "current-single-pass").append('\t').append(actual.size)
                 .append('\t').append(String.format(Locale.ROOT, "%.4f", nanos[variant][SAMPLES / 2] / 1_000_000.0))
                 .append('\t').append(String.format(Locale.ROOT, "%.4f", nanos[variant][(SAMPLES - 1) * 95 / 100] / 1_000_000.0))
                 .append('\t').append(allocations[variant][SAMPLES / 2]).append('\n');

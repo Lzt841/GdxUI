@@ -325,6 +325,15 @@ public class UiCodeEditor extends WidgetGroup implements UiKeyboardCapture, UiSc
 
     static float codeTextBaselineOffset() { return -6f; }
 
+    /**
+     * The upstream cursor position is the lower edge of its visual row. Keep
+     * the native IME rectangle on that row so candidate and composition UI do
+     * not drift to the line below.
+     */
+    static Rectangle codeCaretBounds(Rectangle out, float x, float rowBottom, float lineHeight) {
+        return out.set(x, rowBottom, 1, lineHeight);
+    }
+
     private BaseDrawable rounded(final Color color) {
         return new BaseDrawable() {
             @Override public void draw(Batch batch, float x, float y, float width, float height) {
@@ -694,8 +703,8 @@ public class UiCodeEditor extends WidgetGroup implements UiKeyboardCapture, UiSc
         touchSelection.update(delta);
         if (getStage() != null && getStage().getKeyboardFocus() == editor && ui.textInputAdapter() != null) {
             Vector2 caret = editor.getCursorStagePosition(nativeCaret);
-            if (caret != null) ui.textInputAdapter().updateCaret(editor, nativeCaretBounds.set(
-                caret.x, caret.y - editor.getLineHeight(), 1, editor.getLineHeight()));
+            if (caret != null) ui.textInputAdapter().updateCaret(editor, codeCaretBounds(
+                nativeCaretBounds, caret.x, caret.y, editor.getLineHeight()));
         }
     }
 

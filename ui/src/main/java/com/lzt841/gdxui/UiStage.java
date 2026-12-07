@@ -16,10 +16,15 @@ import com.lzt841.gdxui.widget.UiTextField;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import java.util.function.BooleanSupplier;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** UI stage with consistent Tab traversal, focus visibility, cursors and shortcuts. */
 public class UiStage extends Stage {
     private final UiContext ui;
+    private final Thread renderThread = Thread.currentThread();
+    private final AtomicBoolean backDispatchPending = new AtomicBoolean();
+    private volatile boolean disposed;
     private final Array<UiControl> focusOrder = new Array<UiControl>();
     private final Array<Shortcut> shortcuts = new Array<Shortcut>();
     private final Vector2 pointer = new Vector2();
@@ -36,6 +41,7 @@ public class UiStage extends Stage {
     private WidgetGroup safeContent;
     private boolean adjustingForKeyboard;
     private Actor unavailableKeyboardFocus;
+    private BooleanSupplier backAction;
 
     /** Content host protected from system bars and cutouts; overlay scrims still cover the whole stage. */
     public WidgetGroup content() {
@@ -114,6 +120,71 @@ public class UiStage extends Stage {
 
     public UiContext context() { return ui; }
     public boolean isKeyboardNavigation() { return keyboardNavigation; }
+
+    /** Sets an application-level back action, reached after visible transient UI and native editing. */
+    public UiStage onBack(BooleanSupplier action) { backAction = action; return this; }
+
+    /** Handles one Android system-back or platform-neutral BACK key action. */
+    public boolean back() {
+        if (disposed) return false;
+        // libGDX 1.14's Android predictive-back callback calls the input
+        // processor directly from Android's UI thread. Stage and widget state
+        // belong to the render thread, so defer that one callback safely.
+        if (Thread.currentThread() != renderThread && Gdx.app != null) {
+            if (backDispatchPending.compareAndSet(false, true)) {
+                Gdx.app.postRunnable(() -> {
+                    try { if (!disposed) handleBack(); }
+                    finally { backDispatchPending.set(false); }
+                });
+            }
+            return true;
+        }
+        return handleBack();
+    }
+
+    private boolean handleBack() {
+        if (disposed) return false;
+        clearUnavailableFocus();
+        Actor handler = topBackHandler(getRoot());
+        if (handler instanceof UiBackHandler && ((UiBackHandler)handler).onBack()) {
+            ui.requestRendering();
+            return true;
+        }
+        if (ui.overlays().dismissTop()) return true;
+        Actor focus = getKeyboardFocus();
+        if (focus != null && ui.textInputAdapter() != null && ui.textInputAdapter().isOpenFor(focus)) {
+            ui.closeTextInput(false, null);
+            setKeyboardFocus(null);
+            ui.requestRendering();
+            return true;
+        }
+        BooleanSupplier action = backAction;
+        if (action != null && action.getAsBoolean()) {
+            ui.requestRendering();
+            return true;
+        }
+        return false;
+    }
+
+    @Override public void dispose() {
+        if (disposed) return;
+        disposed = true;
+        backAction = null;
+        backDispatchPending.set(false);
+        super.dispose();
+    }
+
+    private static Actor topBackHandler(Actor actor) {
+        if (!actor.isVisible()) return null;
+        if (actor instanceof Group) {
+            Array<Actor> children = ((Group)actor).getChildren();
+            for (int i = children.size - 1; i >= 0; i--) {
+                Actor match = topBackHandler(children.get(i));
+                if (match != null) return match;
+            }
+        }
+        return actor instanceof UiBackHandler ? actor : null;
+    }
     public float getUiScale() { return uiScale; }
     /** Physical surface pixels per logical UI unit, independent of the user's UI scale. */
     public float getPixelDensity() { return pixelDensity; }
@@ -195,6 +266,7 @@ public class UiStage extends Stage {
     Actor getFocusRoot() { return focusRoot; }
 
     @Override public boolean keyDown(int keycode) {
+        if (keycode == Input.Keys.BACK) return back();
         clearUnavailableFocus();
         if (keycode == Input.Keys.SHIFT_LEFT || keycode == Input.Keys.SHIFT_RIGHT) shiftDown = true;
         if (keycode == Input.Keys.CONTROL_LEFT || keycode == Input.Keys.CONTROL_RIGHT) controlDown = true;

@@ -271,10 +271,16 @@ public class UiScrollPane extends WidgetGroup implements UiScrollTarget {
     public boolean removeActor(Actor value, boolean unfocus) { return removeActor(value); }
     public Actor removeActorAt(int index, boolean unfocus) { Actor old = actor; setActor(null); return old; }
 
-    public void setScrollingDisabled(boolean x, boolean y) { disableX = x; disableY = y; layoutDirty = true; invalidate(); }
+    public void setScrollingDisabled(boolean x, boolean y) {
+        if (disableX == x && disableY == y) return;
+        disableX = x; disableY = y; layoutDirty = true; invalidate();
+    }
     public boolean isScrollingDisabledX() { return disableX; }
     public boolean isScrollingDisabledY() { return disableY; }
-    public void setForceScroll(boolean x, boolean y) { forceX = x; forceY = y; layoutDirty = true; invalidate(); }
+    public void setForceScroll(boolean x, boolean y) {
+        if (forceX == x && forceY == y) return;
+        forceX = x; forceY = y; layoutDirty = true; invalidate();
+    }
     public boolean isForceScrollX() { return forceX; }
     public boolean isForceScrollY() { return forceY; }
     public boolean isScrollX() { validate(); return scrollX; }
@@ -361,7 +367,11 @@ public class UiScrollPane extends WidgetGroup implements UiScrollTarget {
     public boolean getFadeScrollBars() { return fadeScrollBars; }
     public void setupFadeScrollBars(float fadeAlphaSeconds, float fadeDelaySeconds) { }
     public void setScrollBarTouch(boolean value) { scrollBarTouch = value; }
-    public void setSmoothScrolling(boolean value) { smoothScrolling = value; if (!value) updateVisualScroll(); }
+    public void setSmoothScrolling(boolean value) {
+        if (smoothScrolling == value) return;
+        smoothScrolling = value;
+        if (!value) updateVisualScroll();
+    }
     /**
      * Keeps this pane's drawing transform enabled. Viewport clipping applies the
      * pane matrix, and child drawing, inherited culling and descendant matrices
@@ -370,9 +380,9 @@ public class UiScrollPane extends WidgetGroup implements UiScrollTarget {
     @Override public void setTransform(boolean transform) { super.setTransform(true); }
     public void setScrollbarsOnTop(boolean value) { scrollbarsOnTop = value; }
     public boolean getVariableSizeKnobs() { return variableSizeKnobs; }
-    public void setVariableSizeKnobs(boolean value) { variableSizeKnobs = value; invalidate(); }
+    public void setVariableSizeKnobs(boolean value) { if (variableSizeKnobs != value) { variableSizeKnobs = value; invalidate(); } }
     /** Disable only for custom content that deliberately paints beyond its actor bounds. */
-    public void setCullingEnabled(boolean enabled) { cullingEnabled = enabled; ui.requestRendering(); }
+    public void setCullingEnabled(boolean enabled) { if (cullingEnabled != enabled) { cullingEnabled = enabled; ui.requestRendering(); } }
     public boolean isCullingEnabled() { return cullingEnabled; }
     public void setCancelTouchFocus(boolean ignored) { }
     public void setScrollbarsVisible(boolean visible) { fadeVisible = visible; fadeTimer = visible ? 0 : 1; }
@@ -536,9 +546,8 @@ public class UiScrollPane extends WidgetGroup implements UiScrollTarget {
                 pane.validate();
                 float dx = pane.wheelStepX() * amountX;
                 float dy = pane.wheelStepY() * amountY;
-                float beforeX = pane.amountX, beforeY = pane.amountY;
-                pane.applyChain(dx, dy);
-                if (beforeX != pane.amountX || beforeY != pane.amountY || dx != 0 || dy != 0) {
+                boolean moved = pane.applyChain(dx, dy, false);
+                if (moved) {
                     pane.showBars();
                     pane.ui.requestRendering();
                     return true;

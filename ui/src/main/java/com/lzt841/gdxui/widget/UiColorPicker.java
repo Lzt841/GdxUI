@@ -178,7 +178,13 @@ public final class UiColorPicker extends UiButton {
     @Override public float getPrefWidth() { return 176; }
     @Override public float getPrefHeight() { return UiTokens.HEIGHT_CONTROL; }
 
-    private final class Popup extends com.badlogic.gdx.scenes.scene2d.ui.WidgetGroup implements Disposable, UiKeyboardCapture {
+    private final class Popup extends com.badlogic.gdx.scenes.scene2d.ui.WidgetGroup implements Disposable, UiKeyboardCapture, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            close();
+            return true;
+        }
+
         private static final int GRADIENT = 128;
         private static final float PANEL_WIDTH = 320, PANEL_HEIGHT = 520;
         private static final float SV_LEFT = 16, SV_BOTTOM = 264, SV_WIDTH = 236, SV_HEIGHT = 188;

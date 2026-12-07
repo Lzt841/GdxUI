@@ -18,6 +18,6 @@ gradle.projectsEvaluated {
         jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
         args gradle.rootProject.file('build/performance/emoji-index/performance.tsv').absolutePath
         group = 'verification'
-        description = 'Compare shared/per-row regex atlas parsing on all 4,025 packaged keys; report time and allocation.'
+        description = 'Compare single-pass/per-row-regex atlas parsing on all 4,025 packaged keys; report time and allocation.'
     }
 }

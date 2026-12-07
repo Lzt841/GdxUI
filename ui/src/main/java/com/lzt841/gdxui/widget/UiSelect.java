@@ -110,7 +110,13 @@ public class UiSelect extends UiControl {
         drawFocus(batch, alpha, 7);
     }
 
-    private final class Popup extends Widget implements UiKeyboardCapture, UiScrollTarget {
+    private final class Popup extends Widget implements UiKeyboardCapture, UiScrollTarget, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            close();
+            return true;
+        }
+
         private final Actor previousScroll;
         private float panelX, panelY, panelWidth, panelHeight;
         private int highlighted = selected;

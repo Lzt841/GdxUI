@@ -213,7 +213,13 @@ public final class UiOverlays {
         public MenuItem disabled(boolean disabled) { this.disabled = disabled; return this; }
     }
 
-    public final class ContextMenu extends WidgetGroup implements UiKeyboardCapture {
+    public final class ContextMenu extends WidgetGroup implements UiKeyboardCapture, UiBackHandler {
+        @Override public boolean onBack() {
+            if (closed || getStage() != ui.stage()) return false;
+            close();
+            return true;
+        }
+
         private final Actor previousFocus;
         private final Actor previousFocusRoot;
         private final com.badlogic.gdx.scenes.scene2d.EventListener outside;
@@ -398,7 +404,13 @@ public final class UiOverlays {
         }
     }
 
-    public final class Dialog extends WidgetGroup {
+    public final class Dialog extends WidgetGroup implements UiBackHandler {
+        @Override public boolean onBack() {
+            if (closed || getStage() != ui.stage()) return false;
+            close();
+            return true;
+        }
+
         private final Table card;
         private final UiLabel titleLabel;
         private final UiButton primary;

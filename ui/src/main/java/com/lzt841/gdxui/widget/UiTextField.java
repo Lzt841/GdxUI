@@ -683,6 +683,12 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
         if (nativeSession || isFocused()) syncNativeCaret();
         if (isFocused()) { blinkTime += delta; ui.requestRendering(); }
     }
+
+    private boolean selectionVisible() {
+        return model.hasSelection() && (isFocused()
+            || ui.stage() != null && ui.overlays().hasContextMenuFrom(this));
+    }
+
     @Override public void draw(Batch batch, float parentAlpha) {
         validate();
         float alpha = WidgetSupport.alpha(this, parentAlpha) * (isDisabled() ? .43f : 1);
@@ -700,8 +706,7 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
             float textX = x + textStartOffset() - scroll;
             // Keep the selection visible while the context menu owns keyboard
             // focus. The menu restores the field's focus when it closes.
-            if (model.hasSelection() && (isFocused()
-                || (ui.stage() != null && ui.overlays().contextMenuCount() > 0))) {
+            if (selectionVisible()) {
                 float selectionX = textX + offsetAt(model.getSelectionStart());
                 float selectionWidth = offsetAt(model.getSelectionEnd()) - offsetAt(model.getSelectionStart());
                 float selectionHeight = Math.min(Math.max(0, height - 4), 20 * ui.fonts().getScaleMultiplier());

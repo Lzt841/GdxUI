@@ -4,9 +4,15 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Files;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Array;
+import com.badlogic.gdx.utils.IntIntMap;
+import com.badlogic.gdx.utils.ObjectMap;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class UiFontsTest {
     @Test void cachedLookupUsesTheActualBitmapFontPageSize() {
@@ -78,6 +85,125 @@ class UiFontsTest {
             assertEquals(1, provider.cjkCreations);
             assertEquals(32, provider.lastCjkRasterSize);
             assertEquals(1, fonts.pendingGlyphCount());
+        } finally { fonts.dispose(); }
+    }
+
+    @Test void secondaryLatinFacesAreLoadedOnFirstUse() {
+        StubProvider provider = new StubProvider();
+        UiFonts fonts = new UiFonts(provider);
+        try {
+            assertEquals(1, provider.regularCreations);
+            assertEquals(0, provider.mediumCreations);
+            assertEquals(0, provider.monoCreations);
+            fonts.medium();
+            assertEquals(1, provider.mediumCreations);
+            fonts.monoWidth("code", 13);
+            assertEquals(1, provider.monoCreations);
+            // Repeated access must retain the same face and avoid another
+            // provider/JNI setup or texture allocation.
+            assertSame(fonts.medium(), fonts.medium());
+            assertSame(fonts.mono(), fonts.mono());
+            assertEquals(1, provider.mediumCreations);
+            assertEquals(1, provider.monoCreations);
+        } finally { fonts.dispose(); }
+    }
+
+    @Test void disposedCollectionsCannotCreateDeferredFacesOrEditorFonts() {
+        StubProvider provider = new StubProvider();
+        UiFonts fonts = new UiFonts(provider);
+        fonts.dispose();
+        assertThrows(IllegalStateException.class, fonts::medium);
+        assertThrows(IllegalStateException.class, fonts::mono);
+        assertThrows(IllegalStateException.class, () -> fonts.createMono(13));
+        assertEquals(0, provider.mediumCreations);
+        assertEquals(0, provider.monoCreations);
+    }
+
+    @Test void emptyMeasurementsAndInvisibleDrawsDoNotCreateDeferredFaces() {
+        StubProvider provider = new StubProvider();
+        UiFonts fonts = new UiFonts(provider);
+        try {
+            for (String value : new String[]{null, "", "?"}) {
+                for (float size : new float[]{0, -1, 13}) {
+                    if (value != null && !value.isEmpty() && size > 0) continue;
+                    assertEquals(0, fonts.mediumWidth(value, size));
+                    assertEquals(0, fonts.monoWidth(value, size));
+                    assertEquals(0, fonts.mediumAdvance(value, size));
+                    assertEquals(0, fonts.monoAdvance(value, size));
+                    assertEquals(0, fonts.mediumWidth(null, value, size));
+                    assertEquals(0, fonts.monoWidth(null, value, size));
+                    assertEquals(0, fonts.mediumAdvance(null, value, size));
+                    assertEquals(0, fonts.monoAdvance(null, value, size));
+                    assertEquals(2, fonts.mediumCaretAdvances(value, new int[]{0, 1}, size).length);
+                    assertEquals(2, fonts.monoCaretAdvances(value, new int[]{0, 1}, size).length);
+                    fonts.drawMedium(null, value, 0, 0, size, null, 1);
+                    fonts.drawMono(null, value, 0, 0, size, null, 1);
+                }
+            }
+            fonts.drawMedium(null, "?", 0, 0, 13, null, 0);
+            fonts.drawMono(null, "?", 0, 0, 13, null, -1);
+            fonts.requestMonoText(null); fonts.requestMonoText("");
+            fonts.mediumCaretAdvances("?", null, 13);
+            fonts.monoCaretAdvances("?", new int[0], 13);
+            assertEquals(30, fonts.centeredMediumBaseline(20, 20, 0));
+            assertEquals(30, fonts.centeredMonoBaseline(20, 20, 0));
+            assertEquals(0, provider.mediumCreations);
+            assertEquals(0, provider.monoCreations);
+            assertEquals(0, fonts.pendingGlyphCount());
+        } finally { fonts.dispose(); }
+    }
+
+    @Test void failedPortablePageRemainsQueuedAndDeduplicatedForRetry() throws Exception {
+        StubProvider provider = new StubProvider();
+        BitmapFont font = provider.create(UiFontProvider.Face.REGULAR, 32);
+        UiFonts fonts = new UiFonts(font, font, font, 32, false);
+        Files previousFiles = Gdx.files;
+        GL20 previousGl = Gdx.gl;
+        final int[] reads = {0};
+        FileHandle unreadable = new FileHandle("temporary-cjk-read-failure.fnt") {
+            @Override public boolean exists() { return true; }
+            @Override public InputStream read() { reads[0]++; throw new IllegalStateException("temporary read failure"); }
+        };
+        Gdx.files = (Files)Proxy.newProxyInstance(Files.class.getClassLoader(), new Class<?>[]{Files.class},
+            (proxy, method, args) -> unreadable);
+        Gdx.gl = (GL20)Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[]{GL20.class},
+            (proxy, method, args) -> null);
+        try {
+            ((IntIntMap)field(fonts, "pageForCodePoint")).put(0x4E2D, 0);
+            fonts.requestGlyph(0x4E2D);
+            assertEquals(1, fonts.pendingPageCount());
+            assertThrows(RuntimeException.class, fonts::update);
+            assertEquals(1, fonts.pendingPageCount(), "A failed page must retain its queued request");
+            fonts.requestGlyph(0x4E2D);
+            assertEquals(1, fonts.pendingPageCount(), "The retained request must still deduplicate repeats");
+            assertThrows(RuntimeException.class, fonts::update);
+            assertEquals(2, reads[0], "The next update must retry instead of silently losing the page");
+            assertEquals(1, fonts.pendingPageCount());
+            assertEquals(0, fonts.generation());
+            assertEquals(0, fonts.loadedPageCount());
+        } finally {
+            Gdx.files = previousFiles; Gdx.gl = previousGl;
+            fonts.dispose(); font.dispose();
+        }
+    }
+
+    @Test void newEditorFontDoesNotRescanPreviouslyCreatedEditorFonts() {
+        StubProvider provider = new StubProvider(); UiFonts fonts = new UiFonts(provider);
+        try {
+            fonts.width("中", 13);
+            // Sentinel pages exercise the CJK-copy traversal without a native
+            // Texture. The page guard must still reject these invalid pages.
+            for (int codePoint = 0x4E00; codePoint < 0x4E00 + 50; codePoint++) {
+                StubProvider.addGlyph(provider.cjkFont.getData(), codePoint);
+                provider.cjkFont.getData().getGlyph((char)codePoint).page = -1;
+            }
+            BitmapFont existing = fonts.createMono(13);
+            int before = provider.dataAccesses.get(existing)[0];
+            BitmapFont added = fonts.createMono(17);
+            assertEquals(before, provider.dataAccesses.get(existing)[0],
+                "Creating another editor must not revisit each CJK glyph in every existing editor font");
+            assertTrue(provider.dataAccesses.get(added)[0] >= 50,
+                "The new editor still visits the existing CJK coverage once");
         } finally { fonts.dispose(); }
     }
 
@@ -177,18 +303,31 @@ class UiFontsTest {
 
     private static final class StubProvider implements UiFontProvider {
         int cjkCreations;
+        int regularCreations;
+        int mediumCreations;
+        int monoCreations;
         int lastCjkRasterSize;
+        BitmapFont cjkFont;
+        final ObjectMap<BitmapFont, int[]> dataAccesses = new ObjectMap<BitmapFont, int[]>();
         @Override public BitmapFont create(Face face, int rasterSize) {
             if (face == Face.CJK) { cjkCreations++; lastCjkRasterSize = rasterSize; }
+            else if (face == Face.REGULAR) regularCreations++;
+            else if (face == Face.MEDIUM) mediumCreations++;
+            else if (face == Face.MONO) monoCreations++;
             BitmapFont.BitmapFontData data = new BitmapFont.BitmapFontData();
             data.lineHeight = rasterSize;
             addGlyph(data, '?');
             BitmapFont.Glyph space = new BitmapFont.Glyph();
             space.id = ' '; space.xadvance = rasterSize / 2;
             data.setGlyph(' ', space);
-            return new BitmapFont(data, Array.with(new TextureRegion()), false) {
+            final int[] accesses = {0};
+            BitmapFont font = new BitmapFont(data, Array.with(new TextureRegion()), false) {
                 @Override protected void load(BitmapFontData ignored) { }
+                @Override public BitmapFontData getData() { accesses[0]++; return super.getData(); }
             };
+            dataAccesses.put(font, accesses);
+            if (face == Face.CJK) cjkFont = font;
+            return font;
         }
         @Override public boolean supports(Face face, int codePoint) {
             return face == Face.CJK ? codePoint >= 0x4E00 && codePoint < 0xA000
@@ -215,5 +354,10 @@ class UiFontsTest {
             lazyRequests++;
             return super.getGlyph(character);
         }
+    }
+
+    private static Object field(Object value, String name) throws Exception {
+        Field field = UiFonts.class.getDeclaredField(name);
+        field.setAccessible(true); return field.get(value);
     }
 }

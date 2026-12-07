@@ -1,6 +1,8 @@
 package com.lzt841.gdxui.widget;
 
 import com.badlogic.gdx.graphics.Cursor;
+import com.lzt841.gdxui.NoGlUiContext;
+import com.lzt841.gdxui.UiNativeWindowAdapter;
 import org.junit.jupiter.api.Test;
 
 import static com.lzt841.gdxui.UiNativeWindowAdapter.*;
@@ -54,6 +56,22 @@ class UiNativeResizeBorderTest {
         assertEquals(Cursor.SystemCursor.NESWResize, UiNativeResizeBorder.cursorFor(RESIZE_RIGHT | RESIZE_TOP));
         assertEquals(Cursor.SystemCursor.NESWResize, UiNativeResizeBorder.cursorFor(RESIZE_LEFT | RESIZE_BOTTOM));
         assertEquals(Cursor.SystemCursor.Arrow, UiNativeResizeBorder.cursorFor(0));
+    }
+
+    @Test void edgeHitBandRejectsNonFiniteSizes() {
+        UiNativeResizeBorder border = new UiNativeResizeBorder(NoGlUiContext.create(), new UiNativeWindowAdapter() {
+            @Override public boolean isAvailable() { return false; }
+            @Override public void beginDrag() { }
+            @Override public void drag() { }
+            @Override public void endDrag() { }
+            @Override public void minimize() { }
+            @Override public void toggleMaximize() { }
+            @Override public boolean isMaximized() { return false; }
+            @Override public void close() { }
+        });
+        assertThrows(IllegalArgumentException.class, () -> border.edgeSize(Float.NaN));
+        assertThrows(IllegalArgumentException.class, () -> border.edgeSize(Float.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> border.edgeSize(Float.NEGATIVE_INFINITY));
     }
 
     private static int hit(float x, float y) { return UiNativeResizeBorder.edgesAt(x, y, 680, 540, 6); }

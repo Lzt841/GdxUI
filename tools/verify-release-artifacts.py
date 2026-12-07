@@ -33,6 +33,10 @@ RESOURCES += ["gdxui/fonts/" + name + extension for name in (
     for extension in (".fnt", ".png")]
 RESOURCES += ["gdxui/emoji/LICENSE.txt", "gdxui/emoji/CC-BY-4.0.txt", "gdxui/emoji/atlas/index.txt"]
 RESOURCES += ["gdxui/emoji/atlas/emoji-%02d.png" % i for i in range(24)]
+PLATFORM_APIS = {
+    "ui": ["com/lzt841/gdxui/UiBackHandler.class"],
+    "ui-android": ["com/lzt841/gdxui/android/UiAndroidBackHandler.class"],
+}
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
@@ -133,14 +137,21 @@ def main():
                     elif module in ("ui-android", "ui-svg-android"):
                         check({"AndroidManifest.xml", "classes.jar"} <= names, module, "AAR structure")
                         with zipfile.ZipFile(io.BytesIO(archive.read("classes.jar"))) as classes:
-                            check(classes.testzip() is None and any(n.endswith(".class") for n in classes.namelist()),
+                            class_names = set(classes.namelist())
+                            check(classes.testzip() is None and any(n.endswith(".class") for n in class_names),
                                   module, "AAR nested classes archive CRC and classes")
+                            expected_platform = PLATFORM_APIS.get(module, [])
+                            check(set(expected_platform) <= class_names, module, "release platform API classes",
+                                  sorted(set(expected_platform) - class_names))
                     else:
                         check(any(n.endswith(".class") for n in names), module, "main archive contains classes")
                     if kind == "binary" and module == "ui":
                         expected = ["com/lzt841/gdxui/" + package + "/" + name + ".class"
                                     for package, values in CLASSES.items() for name in values.split()]
                         check(set(expected) <= names, module, "all thirty added API classes", sorted(set(expected) - names))
+                        expected_platform = PLATFORM_APIS.get(module, [])
+                        check(set(expected_platform) <= names, module, "release platform API classes",
+                              sorted(set(expected_platform) - names))
                         missing = [name for name in RESOURCES if name not in names or archive.getinfo(name).file_size == 0]
                         check(not missing, module, "runtime font, Emoji and license resources", missing)
             except Exception as error:

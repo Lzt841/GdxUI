@@ -50,6 +50,8 @@ import com.lzt841.gdxui.text.UiTextBoundary;
 import com.badlogic.gdx.utils.Align;
 import com.lzt841.gdxui.widget.*;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.LinkedHashMap;
@@ -83,6 +85,8 @@ public final class ComponentGallery extends Table implements Disposable {
     private boolean lazyScanRequested = true;
     private long previewBuildCount, codeFitBuildCount, ratingFormatCount;
     private final Map<String, Supplier<Actor>> extensionPages = new LinkedHashMap<String, Supplier<Actor>>();
+    private final Deque<String> pageHistory = new ArrayDeque<String>();
+    private boolean changingPage;
 
     /** Registers a platform-specific demo without adding platform libraries to the shared gallery. */
     public void registerPage(String title, Supplier<Actor> factory) {
@@ -212,7 +216,7 @@ public final class ComponentGallery extends Table implements Disposable {
         versionTitle.add(new UiLabel(ui, "Built for real apps", 12).medium()).growX().left();
         version.add(versionTitle).growX(); version.row();
         version.add(muted("Small details. Better experiences.", 10)).left().padTop(7); version.row();
-        version.add(new UiBadge(ui, "v1.0.0", UiBadge.Tone.ACCENT)).left().padTop(12);
+        version.add(new UiBadge(ui, "v1.3.0", UiBadge.Tone.ACCENT)).left().padTop(12);
         rail.add(version).growX().padBottom(17); rail.row();
         Table profile = new Table();
         profile.add(new Avatar()).size(30).padRight(10);
@@ -259,7 +263,9 @@ public final class ComponentGallery extends Table implements Disposable {
             search = new UiTextField(ui, "Search components...").icon(UiIcon.SEARCH);
             search.setName("global-search"); search.setText(query);
             search.onChange(value -> {
-                query = value; selectedPage = "Components";
+                query = value;
+                if (changingPage) return;
+                selectedPage = "Components";
                 syncPageSelector("Components");
                 rebuildPage();
             });
@@ -289,7 +295,9 @@ public final class ComponentGallery extends Table implements Disposable {
         search = new UiTextField(ui, "Search components...").icon(UiIcon.SEARCH);
         search.setName("global-search"); search.setText(query);
         search.onChange(value -> {
-            query = value; selectedPage = "Components";
+            query = value;
+            if (changingPage) return;
+            selectedPage = "Components";
             syncPageSelector("Components");
             rebuildPage();
         });
@@ -307,7 +315,27 @@ public final class ComponentGallery extends Table implements Disposable {
     }
 
     public void showPage(String title) {
-        if (search != null && !search.getText().isEmpty()) search.setText("");
+        if (title == null || title.trim().isEmpty()) throw new IllegalArgumentException("Page title is required");
+        if (!title.equals(selectedPage)) {
+            pageHistory.addLast(selectedPage);
+            if (pageHistory.size() > 32) pageHistory.removeFirst();
+        }
+        displayPage(title);
+    }
+
+    /** Returns to the page shown immediately before the current page. */
+    public boolean navigateBack() {
+        if (pageHistory.isEmpty()) return false;
+        displayPage(pageHistory.removeLast());
+        return true;
+    }
+
+    private void displayPage(String title) {
+        if (search != null && !search.getText().isEmpty()) {
+            changingPage = true;
+            try { search.setText(""); }
+            finally { changingPage = false; }
+        }
         selectedPage = title; query = "";
         syncPageSelector(title);
         rebuildPage();
@@ -2331,7 +2359,7 @@ public final class ComponentGallery extends Table implements Disposable {
             }
         };
         bar.pad(0, phone() ? 16 : 24, 0, phone() ? 16 : 24); bar.add(new StatusDot()).size(6).padRight(7); bar.add(muted("All systems ready", 10)); bar.add().growX();
-        bar.add(muted(phone() ? "GdxUI 1.2.0" : "libGDX 1.14    /    GdxUI 1.2.0", 10)); return bar;
+        bar.add(muted(phone() ? "GdxUI 1.3.0" : "libGDX 1.14    /    GdxUI 1.3.0", 10)); return bar;
     }
     private UiLabel muted(String text, float size) { return new UiLabel(ui, text, size).color(ui.theme().muted); }
     private boolean phone() { return ui.stage().getWidth() > 0 && ui.stage().getWidth() < 640; }

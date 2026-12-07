@@ -6,14 +6,14 @@ it again against JitPack after the tagged build completes:
 
 ```powershell
 python tools/verify-release-artifacts.py `
-  --version v1.2.0 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.3.0 --commit YOUR_FULL_GIT_COMMIT `
   --repository D:/Project/GdxUI/build/release-repository `
-  --output build/release-1.2/local-audit
+  --output build/release-1.3/local-audit
 
 python tools/verify-release-artifacts.py `
-  --version v1.2.0 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.3.0 --commit YOUR_FULL_GIT_COMMIT `
   --repository https://jitpack.io `
-  --output build/release-1.2/jitpack-audit
+  --output build/release-1.3/jitpack-audit
 ```
 
 The repository argument is the Maven repository root, before the group's path.
@@ -25,7 +25,8 @@ separately.
 Each run copies or downloads all 45 expected main artifacts, source JARs,
 Javadoc JARs, POMs and Gradle module metadata files. It checks coordinates,
 internal dependency versions, packaging, ZIP CRCs, Android nested `classes.jar`,
-documentation contents, all thirty added core API classes, bundled fonts,
+documentation contents, all thirty added core API classes, the v1.3 Android
+back-navigation classes, bundled fonts,
 24 Emoji atlas pages and font/Emoji license notices. Gradle metadata's API and
 runtime files must name the correct main artifact and match its size and hashes.
 

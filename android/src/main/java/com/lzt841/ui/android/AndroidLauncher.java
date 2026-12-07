@@ -12,6 +12,7 @@ import com.lzt841.gdxui.freetype.UiFreeType;
 import com.lzt841.gdxui.UiContext;
 import com.lzt841.gdxui.UiStage;
 import com.lzt841.gdxui.android.UiAndroidTextInputAdapter;
+import com.lzt841.gdxui.android.UiAndroidBackHandler;
 import com.lzt841.gdxui.android.UiAndroidWindow;
 import com.lzt841.gdxui.markdown.MarkdownView;
 import com.lzt841.gdxui.markdown.commonmark.CommonMarkBackend;
@@ -56,6 +57,7 @@ public class AndroidLauncher extends AndroidApplication {
 
     private final class MobileMain extends Main {
         private UiAndroidWindow window;
+        private UiAndroidBackHandler backHandler;
         private UiSvgVector vectorDemo;
         private MarkdownView markdownDemo;
         @Override protected ComponentGallery createGallery(UiContext ui) {
@@ -73,12 +75,14 @@ public class AndroidLauncher extends AndroidApplication {
             ui.setTextInputAdapter(new UiAndroidTextInputAdapter(AndroidLauncher.this, glSurface));
             super.build(ui, stage);
             window = new UiAndroidWindow(AndroidLauncher.this, glSurface, ui).install();
+            backHandler = new UiAndroidBackHandler(AndroidLauncher.this).install();
         }
         @Override public void render() {
             if (window != null) window.syncTheme();
             super.render();
         }
         @Override public void dispose() {
+            if (backHandler != null) backHandler.dispose();
             if (window != null) window.dispose();
             if (vectorDemo != null) vectorDemo.dispose();
             if (markdownDemo != null) markdownDemo.dispose();

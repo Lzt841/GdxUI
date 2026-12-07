@@ -156,7 +156,6 @@ public final class UiWindow extends WidgetGroup {
         restoreHeight = getHeight();
         minimized = true;
         setHeight(TITLE_BAR_HEIGHT);
-        layoutContent();
         ui.requestRendering();
     }
 
@@ -164,7 +163,6 @@ public final class UiWindow extends WidgetGroup {
         if (!minimized) return;
         minimized = false;
         setHeight(restoreHeight > TITLE_BAR_HEIGHT ? restoreHeight : minimumHeight);
-        layoutContent();
         ui.requestRendering();
     }
 
@@ -178,7 +176,6 @@ public final class UiWindow extends WidgetGroup {
         oldX = getX(); oldY = getY(); oldWidth = getWidth(); oldHeight = getHeight();
         maximized = true;
         setBounds(0, 0, desktop.getWidth(), desktop.getHeight());
-        layoutContent();
         ui.requestRendering();
     }
 
@@ -186,7 +183,6 @@ public final class UiWindow extends WidgetGroup {
         if (!maximized) return;
         maximized = false;
         setBounds(oldX, oldY, Math.max(minimumWidth, oldWidth), Math.max(minimumHeight, oldHeight));
-        layoutContent();
         ui.requestRendering();
     }
 
@@ -195,11 +191,17 @@ public final class UiWindow extends WidgetGroup {
     void desktopResized() {
         if (maximized) setBounds(0, 0, desktop.getWidth(), desktop.getHeight());
         else clampPosition();
-        layoutContent();
     }
 
     @Override public void setBounds(float x, float y, float width, float height) {
-        super.setBounds(x, y, Math.max(minimumWidth, width), Math.max(minimumHeight, height));
+        width = Math.max(minimumWidth, width);
+        height = Math.max(minimumHeight, height);
+        if (getX() == x && getY() == y && getWidth() == width && getHeight() == height) return;
+        super.setBounds(x, y, width, height);
+    }
+
+    @Override protected void sizeChanged() {
+        super.sizeChanged();
         layoutContent();
     }
 
@@ -213,7 +215,6 @@ public final class UiWindow extends WidgetGroup {
         float width = MathUtils.clamp(getWidth() + dx, minimumWidth, Math.max(minimumWidth, desktop.getWidth() - getX()));
         float height = MathUtils.clamp(getHeight() + dy, minimumHeight, Math.max(minimumHeight, desktop.getHeight() - getY()));
         setSize(width, height);
-        layoutContent();
         ui.requestRendering();
     }
 

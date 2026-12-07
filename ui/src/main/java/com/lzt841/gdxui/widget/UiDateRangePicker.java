@@ -228,7 +228,15 @@ public final class UiDateRangePicker extends UiButton {
         FocusSnapshot(Actor keyboard, Actor scroll) { this.keyboard = keyboard; this.scroll = scroll; }
     }
 
-    private final class Popup extends WidgetGroup implements UiKeyboardCapture {
+    private final class Popup extends WidgetGroup implements UiKeyboardCapture, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            // A focus-loss veto keeps this popup and draft alive, while still
+            // consuming back so an underlying dialog does not close.
+            close();
+            return true;
+        }
+
         @Override public boolean capturesTab(boolean backwards) { return true; }
         final Stage ownerStage;
         final Group ownerParent;

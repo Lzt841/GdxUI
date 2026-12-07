@@ -1,20 +1,22 @@
 package com.lzt841.gdxui;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Files;
+import com.badlogic.gdx.Graphics;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.TextureData;
+import com.badlogic.gdx.graphics.glutils.FileTextureData;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Disposable;
+import com.badlogic.gdx.utils.IntSet;
 import com.badlogic.gdx.utils.ObjectMap;
-import java.io.BufferedReader;
-import java.io.StringReader;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * Small, self-contained colour emoji renderer used by every custom text widget.
@@ -27,7 +29,12 @@ import java.util.regex.Pattern;
  * most 512 keys of at most 128 UTF-16 units; longer clusters render transiently.
  * Unknown sequences share 20 byte-identical procedural art variants. External
  * single-image assets retain their priority and retire with the lookup LRU,
- * after flushing the caller's Batch.</p>
+ * after flushing the caller's Batch. The instance owned by {@link UiFonts}
+ * uses deferred page/asset uploads: the first frame draws a procedural
+ * placeholder, a worker reads/decodes one resource at a time, and render-thread
+ * updates upload ready textures within their page budget. libGDX's GWT executor
+ * emulation remains synchronous. Direct instances keep the historical
+ * synchronous behaviour.</p>
  */
 public final class UiEmojiRenderer implements Disposable {
     private static final int SIZE = 96;
@@ -39,19 +46,199 @@ public final class UiEmojiRenderer implements Disposable {
     private static final int MAX_CACHED_CLUSTERS = 512;
     private static final int MAX_CACHED_CLUSTER_LENGTH = 128;
     private static final int FALLBACK_KINDS = 20;
-    private static final Pattern ATLAS_FIELDS = Pattern.compile("\\s+");
-    private final ObjectMap<String, AtlasEntry> atlasEntries = new ObjectMap<String, AtlasEntry>();
+    private ObjectMap<String, AtlasEntry> atlasEntries = new ObjectMap<String, AtlasEntry>(4096, .8f);
     private final ObjectMap<Integer, Texture> atlasTextures = new ObjectMap<Integer, Texture>();
     private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<String, Entry>(64, .75f, true);
+    /** Deferred atlas pages are rendered as procedural placeholders until update(). */
+    private final IntSet pendingAtlasPages = new IntSet();
+    private final IntSet missingAtlasPages = new IntSet();
+    private final LinkedHashMap<String, String> pendingAtlasClusters = new LinkedHashMap<String, String>();
+    private final LinkedHashMap<String, String> pendingStandaloneClusters = new LinkedHashMap<String, String>();
+    private final LinkedHashMap<String, Boolean> missingStandaloneClusters = new LinkedHashMap<String, Boolean>(64, .75f, true);
+    private final LinkedHashMap<Integer, String> pendingFallbackKinds = new LinkedHashMap<Integer, String>();
+    private final UiResourceLoadQueue<DecodedResource> decoder;
+    private DecodeRequest decoding;
     private final Entry[] fallbacks = new Entry[FALLBACK_KINDS];
+    /** Shared 1-pixel texture region supplied by UiContext for deferred placeholders. */
+    private TextureRegion placeholderRegion;
+    private final boolean deferUploads;
     private int standaloneTextures, fallbackTextures;
     private int peakCachedClusters, peakAtlasPages, peakStandaloneTextures, peakFallbackTextures, peakTextures;
     private long estimatedTextureBytes, peakEstimatedTextureBytes;
     private boolean atlasIndexLoaded;
+    private boolean atlasIndexRequested;
     private boolean disposed;
     private long generation;
 
+    public UiEmojiRenderer() { this(false); }
+
+    /**
+     * Internal constructor used by {@link UiFonts}. Deferred mode keeps file
+     * reads, PNG decode and GL texture creation out of the first draw call.
+     */
+    UiEmojiRenderer(boolean deferUploads) { this(deferUploads, null); }
+
+    UiEmojiRenderer(boolean deferUploads, UiResourceLoadQueue.Executor executor) {
+        this.deferUploads = deferUploads;
+        decoder = executor == null ? new UiResourceLoadQueue<DecodedResource>() : new UiResourceLoadQueue<DecodedResource>(executor);
+    }
+
+    void setPlaceholderRegion(TextureRegion region) { placeholderRegion = region; }
+
     public long generation() { return generation; }
+
+    /** Number of texture/index requests waiting for a render-thread update. */
+    public int pendingUploadCount() {
+        return pendingAtlasPages.size + pendingAtlasClusters.size() + pendingStandaloneClusters.size()
+            + pendingFallbackKinds.size()
+            + (atlasIndexRequested && !atlasIndexLoaded && pendingAtlasClusters.isEmpty() ? 1 : 0);
+    }
+
+    /** Worker completion wakes a non-continuous renderer; do not busy-poll it. */
+    boolean needsUpdate() {
+        return pendingUploadCount() > 0 && (!decoder.isLoading() || decoder.isReady() || !pendingFallbackKinds.isEmpty());
+    }
+
+    private void requestUpdate() { if (needsUpdate()) requestRendering(); }
+
+    /**
+     * Uploads ready deferred emoji resources within the given budget, without
+     * waiting for the worker's file IO or PNG decoding. At most one CPU image
+     * per renderer can be decoding/ready at a time. Call before Stage drawing
+     * on the render thread. Direct/synchronous renderers do no work here.
+     */
+    public int update(int maxUploads) {
+        if (!deferUploads || disposed || maxUploads <= 0 || pendingUploadCount() == 0) return 0;
+        if (Gdx.gl == null) throw new IllegalStateException("UiEmojiRenderer.update() must run on the GL/render thread");
+        int uploaded = 0;
+        UiResourceLoadQueue.Result<DecodedResource> result = decoder.poll();
+        if (result != null) {
+            DecodeRequest request = decoding;
+            decoding = null;
+            if (result.failure != null) {
+                requestRendering();
+                if (result.failure instanceof Error) throw (Error)result.failure;
+                throw (RuntimeException)result.failure;
+            }
+            DecodedResource resource = result.value;
+            try {
+                if (request.index) {
+                    atlasEntries = resource.index;
+                    atlasIndexLoaded = true; atlasIndexRequested = false;
+                } else if (request.page >= 0) {
+                    if (resource == null) missingAtlasPages.add(request.page);
+                    else {
+                        Texture texture = new Texture(resource.texture);
+                        texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+                        atlasTextures.put(request.page, texture);
+                        peakAtlasPages = Math.max(peakAtlasPages, atlasTextures.size);
+                        retainTexture(texture, false); uploaded++;
+                    }
+                    pendingAtlasPages.remove(request.page);
+                } else {
+                    String cluster = request.cluster;
+                    Entry waiting = entries.get(cluster);
+                    if (resource == null) {
+                        missingStandaloneClusters.put(cluster, Boolean.TRUE);
+                        if (missingStandaloneClusters.size() > MAX_CACHED_CLUSTERS)
+                            missingStandaloneClusters.remove(missingStandaloneClusters.keySet().iterator().next());
+                        queueFallback(cluster);
+                    } else if (waiting != null && waiting.deferred) {
+                        Texture texture = new Texture(resource.texture);
+                        texture.setFilter(Texture.TextureFilter.MipMapLinearLinear, Texture.TextureFilter.Linear);
+                        Entry entry = new Entry(); entry.texture = texture; entry.region = new TextureRegion(texture);
+                        standaloneTextures++;
+                        peakStandaloneTextures = Math.max(peakStandaloneTextures, standaloneTextures);
+                        retainTexture(texture, true); entries.put(cluster, entry);
+                        generation++; uploaded++;
+                    }
+                    pendingStandaloneClusters.remove(cluster);
+                }
+            } finally { if (resource != null) resource.dispose(); }
+        }
+        if (atlasIndexLoaded && !pendingAtlasClusters.isEmpty()) {
+            // Resolve clusters observed before the index became available.
+            Iterator<Map.Entry<String, String>> requests = pendingAtlasClusters.entrySet().iterator();
+            while (requests.hasNext()) {
+                Map.Entry<String, String> request = requests.next();
+                AtlasEntry atlas = atlasEntries.get(request.getKey());
+                if (atlas == null && request.getKey().indexOf("-fe0f") >= 0)
+                    atlas = atlasEntries.get(request.getKey().replace("-fe0f", ""));
+                if (atlas != null) {
+                    queueAtlasPage(atlas.page);
+                    if (missingAtlasPages.contains(atlas.page)) {
+                        queueStandalone(request.getValue());
+                        requests.remove();
+                    } else requests.remove(); // The page queue now owns retry/decoding.
+                } else {
+                    queueStandalone(request.getValue());
+                    requests.remove();
+                }
+            }
+        }
+        startNextDecode();
+        while (uploaded < maxUploads && pendingFallbackKinds.size() > 0) {
+            Map.Entry<Integer, String> request = pendingFallbackKinds.entrySet().iterator().next();
+            int kind = request.getKey();
+            if (fallbacks[kind] != null) {
+                pendingFallbackKinds.remove(request.getKey());
+                continue;
+            }
+            Pixmap pixmap = fallbackPixmap(request.getValue());
+            try {
+                Texture texture = new Texture(pixmap, true);
+                texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+                Entry entry = new Entry(); entry.region = new TextureRegion(texture);
+                fallbacks[kind] = entry; fallbackTextures++;
+                peakFallbackTextures = Math.max(peakFallbackTextures, fallbackTextures);
+                retainTexture(texture, true); generation++;
+                pendingFallbackKinds.remove(request.getKey()); uploaded++;
+            } finally { pixmap.dispose(); }
+        }
+        requestUpdate();
+        return uploaded;
+    }
+
+    private void startNextDecode() {
+        if (decoder.isLoading()) return;
+        DecodeRequest request = null;
+        if (atlasIndexRequested && !atlasIndexLoaded) request = new DecodeRequest(true, -1, null);
+        else if (pendingAtlasPages.size > 0) request = new DecodeRequest(false, pendingAtlasPages.first(), null);
+        else {
+            Iterator<String> requests = pendingStandaloneClusters.keySet().iterator();
+            while (requests.hasNext()) {
+                String cluster = requests.next();
+                Entry waiting = entries.get(cluster);
+                if (waiting != null && waiting.deferred) { request = new DecodeRequest(false, -1, cluster); break; }
+                requests.remove();
+            }
+        }
+        if (request == null) return;
+        final DecodeRequest next = request;
+        final Files files = Gdx.files;
+        final Graphics graphics = Gdx.graphics;
+        decoding = request;
+        decoder.submit(() -> decode(files, next), () -> { if (graphics != null) graphics.requestRendering(); });
+    }
+
+    private static DecodedResource decode(Files files, DecodeRequest request) {
+        if (request.index) {
+            FileHandle file = findFile(files, ATLAS_INDEX);
+            ObjectMap<String, AtlasEntry> index;
+            try { index = file.exists() ? parseAtlasIndex(file.readString("UTF-8")) : parseAtlasIndex(null); }
+            catch (RuntimeException staleIndex) { index = parseAtlasIndex(null); }
+            return new DecodedResource(index);
+        }
+        FileHandle file = request.page >= 0 ? findFile(files, ATLAS_ROOT + atlasPageName(request.page))
+            : twemojiFile(files, request.cluster);
+        if (file == null || !file.exists()) return null;
+        // FileTextureData is managed, just like Texture(FileHandle): Android
+        // context restoration can re-read the file after the prepared pixels
+        // have been consumed and disposed by the original upload.
+        TextureData texture = new FileTextureData(file, null, null, request.page < 0);
+        texture.prepare();
+        return new DecodedResource(texture);
+    }
 
     /**
      * Captures render-thread resource diagnostics. Byte counts estimate RGBA8888
@@ -179,6 +366,13 @@ public final class UiEmojiRenderer implements Disposable {
         if (disposed) return advance(cluster, size);
         boolean cacheable = cluster.length() <= MAX_CACHED_CLUSTER_LENGTH;
         Entry entry = cacheable ? entries.get(cluster) : null;
+        if (entry != null && entry.deferred) {
+            Entry resolved = createTexture(cluster);
+            if (!resolved.deferred) {
+                entry = resolved;
+                entries.put(cluster, entry);
+            }
+        }
         if (entry == null) {
             // Flush before retiring a standalone texture: a previous cluster can
             // still be referenced by vertices waiting in the caller's Batch.
@@ -188,6 +382,9 @@ public final class UiEmojiRenderer implements Disposable {
                 releaseStandalone(batch, expired); iterator.remove();
             }
             entry = createTexture(cluster);
+            // A deferred placeholder must not become the durable lookup value:
+            // once its atlas page arrives, the next draw should publish the
+            // real region instead of retaining the procedural stand-in.
             if (cacheable) {
                 entries.put(cluster, entry);
                 peakCachedClusters = Math.max(peakCachedClusters, entries.size());
@@ -203,7 +400,7 @@ public final class UiEmojiRenderer implements Disposable {
                     batch.draw(entry.region, x + (size - side) * .02f, baseline - size * .88f,
                         side, side);
                 } finally { batch.setColor(oldR, oldG, oldB, oldA); }
-            }
+            } else if (entry.deferred && placeholderRegion != null) drawPlaceholder(batch, x, baseline, size, alpha);
         } finally {
             // Unusually long joined/tag sequences still render, but cannot retain
             // arbitrarily large caller strings in the bounded cluster lookup.
@@ -212,19 +409,46 @@ public final class UiEmojiRenderer implements Disposable {
         return advance(cluster, size);
     }
 
+    private void drawPlaceholder(Batch batch, float x, float baseline, float size, float alpha) {
+        Color old = batch.getColor();
+        float oldR = old.r, oldG = old.g, oldB = old.b, oldA = old.a;
+        try {
+            batch.setColor(.55f, .6f, .68f, alpha * .58f);
+            float side = size * .62f, thickness = Math.max(.75f, size * .045f);
+            float left = x + (size - side) * .5f, bottom = baseline - size * .88f + size * .12f;
+            batch.draw(placeholderRegion, left, bottom, side, thickness);
+            batch.draw(placeholderRegion, left, bottom + side - thickness, side, thickness);
+            batch.draw(placeholderRegion, left, bottom + thickness, thickness, side - thickness * 2);
+            batch.draw(placeholderRegion, left + side - thickness, bottom + thickness, thickness, side - thickness * 2);
+        } finally { batch.setColor(oldR, oldG, oldB, oldA); }
+    }
+
     private Entry createTexture(String cluster) {
+        if (deferUploads && !atlasIndexLoaded) {
+            String key = assetKey(cluster);
+            atlasIndexRequested = true;
+            if (cluster.length() <= MAX_CACHED_CLUSTER_LENGTH
+                && (pendingAtlasClusters.containsKey(key) || pendingAtlasClusters.size() < MAX_CACHED_CLUSTERS))
+                pendingAtlasClusters.put(key, cluster);
+            else queueFallback(cluster);
+            requestUpdate();
+            return fallbackEntry(cluster, true);
+        }
         AtlasEntry atlasEntry = atlasEntry(cluster);
         if (atlasEntry != null) {
             if (atlasEntry.entry != null) return atlasEntry.entry;
             Texture texture = atlasTextures.get(atlasEntry.page);
             if (texture == null) {
-                FileHandle page = findFile(ATLAS_ROOT + atlasPageName(atlasEntry.page));
-                if (page.exists()) {
-                    texture = new Texture(page, false);
-                    texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
-                    atlasTextures.put(atlasEntry.page, texture);
-                    peakAtlasPages = Math.max(peakAtlasPages, atlasTextures.size);
-                    retainTexture(texture, false);
+                if (deferUploads) {
+                    if (!missingAtlasPages.contains(atlasEntry.page)) {
+                        queueAtlasPage(atlasEntry.page);
+                        if (!missingAtlasPages.contains(atlasEntry.page)) return fallbackEntry(cluster, true);
+                    }
+                    // A stale index can outlive its PNG. Continue to the
+                    // standalone/procedural fallback instead of retaining a
+                    // placeholder that can never resolve.
+                } else {
+                    texture = loadAtlasPageTexture(atlasEntry.page);
                 }
             }
             if (texture != null) {
@@ -234,6 +458,11 @@ public final class UiEmojiRenderer implements Disposable {
                 generation++;
                 return entry;
             }
+        }
+        if (deferUploads) {
+            queueStandalone(cluster);
+            if (pendingStandaloneClusters.containsKey(cluster)) return fallbackEntry(cluster, true);
+            return fallbackAfterLookup(cluster);
         }
         Texture asset = loadTwemoji(cluster);
         if (asset != null) {
@@ -249,23 +478,71 @@ public final class UiEmojiRenderer implements Disposable {
         // A few newly assigned Unicode sequences may not exist in the pinned
         // Twemoji asset set. Keep a deterministic, colour fallback until the
         // application installs a newer asset pack.
+        return fallbackEntry(cluster, false);
+    }
+
+    private Entry fallbackEntry(String cluster, boolean deferred) {
         int kind = fallbackKind(cluster.codePointAt(0));
-        if (fallbacks[kind] != null) return fallbacks[kind];
-        Pixmap pixmap = fallbackPixmap(cluster);
-        try {
-            Texture texture = new Texture(pixmap, true);
-            texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
-            Entry entry = new Entry();
-            // Shared procedural textures are owned by the fixed fallback pool,
-            // never by an evictable cluster lookup entry.
-            entry.region = new TextureRegion(texture);
-            fallbacks[kind] = entry;
-            fallbackTextures++;
-            peakFallbackTextures = Math.max(peakFallbackTextures, fallbackTextures);
-            retainTexture(texture, true);
-            generation++;
-            return entry;
-        } finally { pixmap.dispose(); }
+        Entry shared = fallbacks[kind];
+        if (deferred) {
+            Entry placeholder = new Entry();
+            if (shared != null) placeholder.region = shared.region;
+            placeholder.deferred = true;
+            return placeholder;
+        }
+        if (shared == null) {
+            Pixmap pixmap = fallbackPixmap(cluster);
+            try {
+                Texture texture = new Texture(pixmap, true);
+                texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+                shared = new Entry();
+                // Shared procedural textures are owned by the fixed fallback pool,
+                // never by an evictable cluster lookup entry.
+                shared.region = new TextureRegion(texture);
+                fallbacks[kind] = shared;
+                fallbackTextures++;
+                peakFallbackTextures = Math.max(peakFallbackTextures, fallbackTextures);
+                retainTexture(texture, true);
+                generation++;
+            } finally { pixmap.dispose(); }
+        }
+        return shared;
+    }
+
+    /** Returns a final pooled fallback after asset lookup, or a blank pending entry until upload. */
+    private Entry fallbackAfterLookup(String cluster) {
+        Entry shared = fallbacks[fallbackKind(cluster.codePointAt(0))];
+        return shared == null ? fallbackEntry(cluster, true) : shared;
+    }
+
+    private void queueAtlasPage(int page) {
+        if (!deferUploads || page < 0 || atlasTextures.containsKey(page) || missingAtlasPages.contains(page)) return;
+        pendingAtlasPages.add(page);
+        requestUpdate();
+    }
+
+    private void queueStandalone(String cluster) {
+        if (!deferUploads || cluster == null) return;
+        if (cluster.length() > MAX_CACHED_CLUSTER_LENGTH) {
+            queueFallback(cluster);
+            requestUpdate();
+            return;
+        }
+        if (missingStandaloneClusters.get(cluster) != null) { queueFallback(cluster); return; }
+        Entry existing = entries.get(cluster);
+        if (!pendingStandaloneClusters.containsKey(cluster) && (existing == null || existing.deferred)) {
+            if (pendingStandaloneClusters.size() < MAX_CACHED_CLUSTERS)
+                pendingStandaloneClusters.put(cluster, cluster);
+            else queueFallback(cluster);
+        }
+        requestUpdate();
+    }
+
+    private void queueFallback(String cluster) {
+        if (cluster == null || cluster.isEmpty()) return;
+        int kind = fallbackKind(cluster.codePointAt(0));
+        if (fallbacks[kind] == null && !pendingFallbackKinds.containsKey(kind))
+            pendingFallbackKinds.put(kind, new String(Character.toChars(cluster.codePointAt(0))));
     }
 
     // Group only byte-identical existing procedural artwork. In particular,
@@ -354,20 +631,47 @@ public final class UiEmojiRenderer implements Disposable {
     }
 
     private static Texture loadTwemoji(String cluster) {
-        String key = assetKey(cluster);
-        FileHandle file = findFile("gdxui/emoji/72x72/" + key + ".png");
-        if (!file.exists() && key.indexOf("-fe0f") >= 0) {
-            String plain = key.replace("-fe0f", "");
-            file = findFile("gdxui/emoji/72x72/" + plain + ".png");
-        }
-        if (!file.exists()) return null;
+        FileHandle file = twemojiFile(cluster);
+        if (file == null) return null;
         Texture texture = new Texture(file, true);
         texture.setFilter(Texture.TextureFilter.MipMapLinearLinear, Texture.TextureFilter.Linear);
         return texture;
     }
 
+    private static FileHandle twemojiFile(String cluster) {
+        return twemojiFile(Gdx.files, cluster);
+    }
+
+    private static FileHandle twemojiFile(Files files, String cluster) {
+        String key = assetKey(cluster);
+        FileHandle file = findFile(files, "gdxui/emoji/72x72/" + key + ".png");
+        if (!file.exists() && key.indexOf("-fe0f") >= 0) {
+            String plain = key.replace("-fe0f", "");
+            file = findFile(files, "gdxui/emoji/72x72/" + plain + ".png");
+        }
+        return file.exists() ? file : null;
+    }
+
+    private Texture loadAtlasPageTexture(int page) {
+        Texture texture = atlasTextures.get(page);
+        if (texture != null) return texture;
+        FileHandle file = findFile(ATLAS_ROOT + atlasPageName(page));
+        if (!file.exists()) { missingAtlasPages.add(page); return null; }
+        texture = new Texture(file, false);
+        texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        atlasTextures.put(page, texture);
+        peakAtlasPages = Math.max(peakAtlasPages, atlasTextures.size);
+        retainTexture(texture, false);
+        return texture;
+    }
+
     private AtlasEntry atlasEntry(String cluster) {
-        if (!atlasIndexLoaded) loadAtlasIndex();
+        if (!atlasIndexLoaded) {
+            // Synchronous instances preserve the historical first-use load;
+            // deferred instances request the index in createTexture() instead.
+            if (!deferUploads) loadAtlasIndex();
+            else return null;
+        }
         String key = assetKey(cluster);
         AtlasEntry result = atlasEntries.get(key);
         if (result == null && key.indexOf("-fe0f") >= 0) result = atlasEntries.get(key.replace("-fe0f", ""));
@@ -375,12 +679,12 @@ public final class UiEmojiRenderer implements Disposable {
     }
 
     private void loadAtlasIndex() {
+        if (atlasIndexLoaded) return;
         atlasIndexLoaded = true;
         FileHandle index = findFile(ATLAS_INDEX);
         if (!index.exists()) return;
         try {
-            ObjectMap<String, AtlasEntry> parsed = parseAtlasIndex(index.readString("UTF-8"));
-            atlasEntries.putAll(parsed);
+            parseAtlasIndex(index.readString("UTF-8"), atlasEntries);
         } catch (RuntimeException ignored) {
             // A missing or stale atlas should not prevent fallback emoji rendering.
             atlasEntries.clear();
@@ -388,33 +692,99 @@ public final class UiEmojiRenderer implements Disposable {
     }
 
     static ObjectMap<String, AtlasEntry> parseAtlasIndex(String contents) {
-        ObjectMap<String, AtlasEntry> parsed = new ObjectMap<String, AtlasEntry>();
-        if (contents == null) return parsed;
-        try {
-            BufferedReader reader = new BufferedReader(new StringReader(contents));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (line.length() == 0 || line.charAt(0) == '#') continue;
-                String[] fields = ATLAS_FIELDS.split(line);
-                if (fields.length != 4) throw new IllegalArgumentException("Invalid emoji atlas row");
-                int page = Integer.parseInt(fields[1]);
-                int x = Integer.parseInt(fields[2]);
-                int y = Integer.parseInt(fields[3]);
-                if (page < 0 || x < 0 || y < 0 || x + 72 > ATLAS_TEXTURE_SIZE || y + 72 > ATLAS_TEXTURE_SIZE
-                    || parsed.containsKey(fields[0])) throw new IllegalArgumentException("Invalid emoji atlas coordinate");
-                parsed.put(fields[0], new AtlasEntry(page, x, y));
-            }
-        } catch (java.io.IOException impossible) {
-            throw new IllegalArgumentException(impossible);
-        }
+        ObjectMap<String, AtlasEntry> parsed = new ObjectMap<String, AtlasEntry>(4096, .8f);
+        parseAtlasIndex(contents, parsed);
         return parsed;
     }
 
+    private static void parseAtlasIndex(String contents, ObjectMap<String, AtlasEntry> parsed) {
+        if (contents == null) return;
+        int length = contents.length();
+        for (int lineStart = 0; lineStart < length;) {
+            int lineEnd = lineStart;
+            while (lineEnd < length && contents.charAt(lineEnd) != '\r' && contents.charAt(lineEnd) != '\n') lineEnd++;
+            parseAtlasLine(contents, lineStart, lineEnd, parsed);
+            if (lineEnd < length && contents.charAt(lineEnd) == '\r'
+                && lineEnd + 1 < length && contents.charAt(lineEnd + 1) == '\n') lineEnd++;
+            lineStart = lineEnd + 1;
+        }
+    }
+
+    private static void parseAtlasLine(String contents, int lineStart, int lineEnd,
+                                       ObjectMap<String, AtlasEntry> parsed) {
+        while (lineStart < lineEnd && contents.charAt(lineStart) <= ' ') lineStart++;
+        while (lineEnd > lineStart && contents.charAt(lineEnd - 1) <= ' ') lineEnd--;
+        if (lineStart == lineEnd || contents.charAt(lineStart) == '#') return;
+
+        int cursor = lineStart;
+        while (cursor < lineEnd && atlasWhitespace(contents.charAt(cursor))) cursor++;
+        if (cursor == lineEnd) throw new IllegalArgumentException("Invalid emoji atlas row");
+        int keyStart = cursor;
+        while (cursor < lineEnd && !atlasWhitespace(contents.charAt(cursor))) cursor++;
+        int keyEnd = cursor;
+        while (cursor < lineEnd && atlasWhitespace(contents.charAt(cursor))) cursor++;
+        if (cursor == lineEnd) throw new IllegalArgumentException("Invalid emoji atlas row");
+        int pageStart = cursor;
+        while (cursor < lineEnd && !atlasWhitespace(contents.charAt(cursor))) cursor++;
+        int pageEnd = cursor;
+        while (cursor < lineEnd && atlasWhitespace(contents.charAt(cursor))) cursor++;
+        if (cursor == lineEnd) throw new IllegalArgumentException("Invalid emoji atlas row");
+        int xStart = cursor;
+        while (cursor < lineEnd && !atlasWhitespace(contents.charAt(cursor))) cursor++;
+        int xEnd = cursor;
+        while (cursor < lineEnd && atlasWhitespace(contents.charAt(cursor))) cursor++;
+        if (cursor == lineEnd) throw new IllegalArgumentException("Invalid emoji atlas row");
+        int yStart = cursor;
+        while (cursor < lineEnd && !atlasWhitespace(contents.charAt(cursor))) cursor++;
+        int yEnd = cursor;
+        while (cursor < lineEnd && atlasWhitespace(contents.charAt(cursor))) cursor++;
+        if (cursor != lineEnd) throw new IllegalArgumentException("Invalid emoji atlas row");
+
+        String key = contents.substring(keyStart, keyEnd);
+        int page = parseAtlasInt(contents, pageStart, pageEnd);
+        int x = parseAtlasInt(contents, xStart, xEnd);
+        int y = parseAtlasInt(contents, yStart, yEnd);
+        if (page < 0 || x < 0 || y < 0 || x > ATLAS_TEXTURE_SIZE - 72 || y > ATLAS_TEXTURE_SIZE - 72
+            || parsed.containsKey(key)) throw new IllegalArgumentException("Invalid emoji atlas coordinate");
+        parsed.put(key, new AtlasEntry(page, x, y));
+    }
+
+    private static boolean atlasWhitespace(char value) {
+        return value == ' ' || value == '\t' || value == '\n' || value == '\u000b' || value == '\f' || value == '\r';
+    }
+
+    private static int parseAtlasInt(String value, int start, int end) {
+        if (start >= end) throw new NumberFormatException("Empty integer in emoji atlas index");
+        boolean negative = value.charAt(start) == '-';
+        int cursor = value.charAt(start) == '-' || value.charAt(start) == '+' ? start + 1 : start;
+        if (cursor == end) throw new NumberFormatException("Invalid integer in emoji atlas index");
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int multiplyLimit = limit / 10;
+        int result = 0;
+        while (cursor < end) {
+            char digit = value.charAt(cursor++);
+            if (digit < '0' || digit > '9') throw new NumberFormatException("Invalid integer in emoji atlas index");
+            int number = digit - '0';
+            if (result < multiplyLimit) throw new NumberFormatException("Integer overflow in emoji atlas index");
+            result *= 10;
+            if (result < limit + number) throw new NumberFormatException("Integer overflow in emoji atlas index");
+            result -= number;
+        }
+        return negative ? result : -result;
+    }
+
     private static FileHandle findFile(String path) {
-        FileHandle file = Gdx.files.internal(path);
-        if (!file.exists()) file = Gdx.files.classpath(path);
+        return findFile(Gdx.files, path);
+    }
+
+    private static FileHandle findFile(Files files, String path) {
+        FileHandle file = files.internal(path);
+        if (!file.exists()) file = files.classpath(path);
         return file;
+    }
+
+    private static void requestRendering() {
+        if (Gdx.graphics != null) Gdx.graphics.requestRendering();
     }
 
     private static String atlasPageName(int page) {
@@ -476,6 +846,7 @@ public final class UiEmojiRenderer implements Disposable {
     @Override public void dispose() {
         if (disposed) return;
         disposed = true;
+        decoder.dispose(); decoding = null;
         for (Texture texture : atlasTextures.values()) texture.dispose();
         atlasTextures.clear();
         for (Entry entry : entries.values()) if (entry.texture != null) entry.texture.dispose();
@@ -485,6 +856,13 @@ public final class UiEmojiRenderer implements Disposable {
         }
         entries.clear();
         atlasEntries.clear();
+        pendingAtlasPages.clear();
+        missingAtlasPages.clear();
+        pendingAtlasClusters.clear();
+        pendingStandaloneClusters.clear();
+        missingStandaloneClusters.clear();
+        pendingFallbackKinds.clear();
+        atlasIndexRequested = false;
         standaloneTextures = fallbackTextures = 0;
         estimatedTextureBytes = 0;
     }
@@ -495,9 +873,29 @@ public final class UiEmojiRenderer implements Disposable {
         AtlasEntry(int page, int x, int y) { this.page = page; this.x = x; this.y = y; }
     }
 
+    private static final class DecodeRequest {
+        final boolean index;
+        final int page;
+        final String cluster;
+        DecodeRequest(boolean index, int page, String cluster) {
+            this.index = index; this.page = page; this.cluster = cluster;
+        }
+    }
+
+    private static final class DecodedResource implements Disposable {
+        final ObjectMap<String, AtlasEntry> index;
+        final TextureData texture;
+        DecodedResource(ObjectMap<String, AtlasEntry> index) { this.index = index; texture = null; }
+        DecodedResource(TextureData texture) { this.texture = texture; index = null; }
+        @Override public void dispose() {
+            if (texture != null && texture.isPrepared()) texture.consumePixmap().dispose();
+        }
+    }
+
     private static final class Entry {
         // Non-null only when this lookup entry owns an external single-image asset.
         Texture texture;
         TextureRegion region;
+        boolean deferred;
     }
 }

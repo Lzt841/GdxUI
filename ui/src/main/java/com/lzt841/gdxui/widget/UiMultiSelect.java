@@ -241,7 +241,15 @@ public final class UiMultiSelect extends UiButton {
         FocusSnapshot(Actor keyboard, Actor scroll) { this.keyboard = keyboard; this.scroll = scroll; }
     }
 
-    private final class Popup extends WidgetGroup implements UiKeyboardCapture {
+    private final class Popup extends WidgetGroup implements UiKeyboardCapture, com.lzt841.gdxui.UiBackHandler {
+        @Override public boolean onBack() {
+            if (popup != this || getStage() == null) return false;
+            // Consume this back action even when a focus listener vetoes the
+            // close; it must not fall through and dismiss an owner dialog.
+            close();
+            return true;
+        }
+
         final Stage ownerStage;
         final Actor previousFocus, previousScroll;
         final Group ownerParent;

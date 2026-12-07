@@ -73,7 +73,7 @@ public final class UiNativeResizeBorder extends Actor implements UiCursorTarget 
 
     /** Logical hit width; applications may enlarge this for touch-oriented desktop shells. */
     public UiNativeResizeBorder edgeSize(float size) {
-        if (size <= 0) throw new IllegalArgumentException("Edge size must be positive");
+        if (!Float.isFinite(size) || size <= 0) throw new IllegalArgumentException("Edge size must be finite and positive");
         edgeSize = size;
         return this;
     }
