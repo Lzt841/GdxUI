@@ -84,7 +84,7 @@ Update the showcase footer version in `ComponentGallery` and run the distributab
   :lwjgl3:packagedComponentExpansionQa -PdesktopOnly=true --max-workers=1
 ```
 
-These tasks resolve application classes and runtime assets only from the packaged showcase JAR. The second runs all 318 component captures at 320×640. Audit all 45 Maven files locally and remotely with [verify-release-artifacts.py](../tools/VERIFY_RELEASE_ARTIFACTS.md); the independent consumer additionally verifies all eighteen documentation classifiers. The [1.2 verification record](RELEASE_1_2.md) describes the release scope and remaining platform limits.
+These tasks resolve application classes and runtime assets only from the packaged showcase JAR. The second runs all 318 component captures at 320×640. Audit all 45 Maven files locally and remotely with [verify-release-artifacts.py](../tools/VERIFY_RELEASE_ARTIFACTS.md); the independent consumer additionally verifies all eighteen documentation classifiers. The [1.3 verification record](RELEASE_1_3.md) describes the current release scope, remote results and remaining platform limits; the [1.2 record](RELEASE_1_2.md) retains the preceding release evidence.
 
 ## Publish GitHub and JitPack
 

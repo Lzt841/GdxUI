@@ -23,16 +23,34 @@
 
 - 六个 JVM 模块完整测试 **1,304 项通过，0 失败、错误或跳过**：ui 1,248、ui-editor 15、ui-freetype 8、ui-markdown-commonmark 6、ui-svg-batik 19、ui-lwjgl3 8。
 - `:core:compileJava`、`:android:assembleDebug`、`:android:assembleDebugAndroidTest` 和 `:ui-android:assembleDebugAndroidTest` 均通过。Instrumentation APK 已构建，但当前环境没有 `adb` 命令或已连接设备，不能将编译结果写成设备测试通过。
-- Android instrumentation 的系统回调实际运行结果：当前工作环境未发现 `adb` 命令或已连接设备；仅有 instrumentation 源码和 APK 构建不能代表设备运行通过。
 - Emoji 索引解析对比：80 组交替顺序的暖态解析中，旧解析器中位 8.6710 ms、p95 12.6459 ms、每次分配 4,917,816 B；新解析器中位 2.8860 ms、p95 5.2930 ms、每次分配 436,168 B。4,025 条键及页/坐标完全一致。报告：`build/performance/emoji-index/performance.tsv`。
 - 只改解析器的同步路径三次真实 GL 首次 Emoji draw 中位由 58.7356 ms 变为 67.7974 ms，没有首帧收益证据。随后延迟资源路径的三次首个 draw 为 1.4583/1.9345/1.6892 ms，首帧零 Emoji 纹理，后续每帧最多加载一张、最终三张真实页且队列为空。后续最大帧仍有 124.9296/25.35/21.42 ms，不能称为消除了卡顿。首帧占位与完整资源的时间不同，详见 [第六轮报告](PERFORMANCE_OPTIMIZATION_ROUND6_2026_12_07.md)。
 - 真实 GL 字体依赖回归通过：已加载中文页被晚创建的 medium/mono 共享；独立编辑器基线不重复调整；缓存和原生绘制像素一致；atlas 追加页后旧像素不变。
 - 第七轮后台解码真实 GL 复核通过：atlas/单图/fallback 的最终像素与同步路径完全一致，渲染线程 Emoji 文件查找数为零，GL 只由原线程调用，纹理受预算控制并保留 managed 生命周期，解码像素上传后释放。三次资源更新最大值为 5.8309/5.4205/5.1014 ms；同夹具基线为 163.2602/29.7931/123.0166 ms。整帧仍有 GL 等待长尾，不能宣称已消除卡顿；时序、完整内容和测量限制见 [第七轮报告](PERFORMANCE_OPTIMIZATION_ROUND7_2026_12_08.md)。
 - 发行 JAR 在空目录完成真实 `DesktopMain` 120 帧，以及 320×640 下全部 318 个组件场景。资源和应用类只从发行 JAR 获取。
+- 触摸文字选择回归在 900×800、390×844、320×640 各完成 64 个真实 GL 场景，共 192 个，交互报告无失败。报告位于 `build/visual-qa/touch-text-selection/<size>/interaction-report.txt`。
 - 九库 `build publishToMavenLocal`、Android 库 lint、instrumentation APK 构建通过。本地 Maven 审计 45 个文件全部通过；独立消费者以 `--rerun-tasks` 重编译 desktop/Android/iOS，解析九模块与全部 18 个 sources/Javadoc 附件。Android 文档外链 package-list 下载有警告，但附件生成及内容审计通过。
-- GitHub 主分支 CI、标签 CI、GitHub Release、远程 9 模块/45 产物审计、独立 JitPack 消费工程和 SHA-256 附件核验：待发布后补录。`v1.2.0` 标签与发布资产保持不变。
+- GitHub 主分支及标签 CI、远程 9 模块/45 产物审计、独立 JitPack 消费工程均通过，远程发布记录见下文。
 
-本地编译或测试通过只说明对应本机任务成功；GitHub 与 JitPack 项只有实际远程结果返回后才更新为成功。
+## 远程发布记录
+
+- 发布源码为 [`f91930297a963267f6a37e14810f97a79f320105`](https://github.com/Lzt841/GdxUI/commit/f91930297a963267f6a37e14810f97a79f320105)。已推送的 annotated tag `v1.3.0` 指向该提交；原有 `v1.0.0`、`v1.1.0`、`v1.2.0` 标签保留。
+- GitHub [主分支 CI `47890564434`](https://github.com/Lzt841/GdxUI/actions/runs/47890564434) 和 [标签 CI `47894601765`](https://github.com/Lzt841/GdxUI/actions/runs/47894601765) 均返回成功；两次运行的 `libraries` 与 `desktop-gl` 作业全部通过。
+- [JitPack 构建状态](https://jitpack.io/api/builds/com.github.Lzt841/GdxUI/v1.3.0) 返回 `status=ok`、JDK 17、全部九个模块，构建提交与上述源码和标签一致。Git 标签与构建状态单独核对提交来源，产物内容审计本身不推断源码来源。
+- 从实际 JitPack 仓库下载全部 **45 个文件**，**272 项必需检查通过，0 失败**。检查覆盖九模块的主产物、源码、Javadoc、POM、Gradle 元数据、内部依赖坐标、主文件及附件大小和哈希、核心 API、字体/Emoji 与运行时许可资源。
+- 独立 Gradle user home 在运行前没有任何 `v1.3.0` 缓存，只复用旧版第三方工具缓存。消费者不配置 `mavenLocal()` 或源码替代，也不传本地 `publicationRepository`，从实际 JitPack 解析版本 `v1.3.0`。使用 `--rerun-tasks` 后 **28 个任务全部执行**：desktop、iOS Java 编译和 Android release AAR 构建成功，平台模块集合准确，全部九库及 **18 个源码/Javadoc 附件**通过归档内容检查。
+- JitPack 仍会重写 Gradle component 坐标与文档文件名。消费者沿用 README 的 Maven POM 配置和显式 classifier；实际 JAR/AAR 与文档附件可用。不能将该兼容配置描述为修复了 JitPack 的 `.module` 重写。
+- [GitHub Release `v1.3.0`](https://github.com/Lzt841/GdxUI/releases/tag/v1.3.0) 已公开发布，非 draft、非 prerelease。三个附件的 `state=uploaded`，GitHub 返回的文件大小和 SHA-256 digest 均与本地文件一致。
+
+| 发布附件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `GdxUI-1.3.0-libraries.zip` | 40,168,657 | `c98ab2edb8ee1c3ea274198aae4833b0b8098ade72dae3b3cf92662662f27689` |
+| `GdxUI-1.3.0-showcase.jar` | 41,748,469 | `688ce3ec0d9ec9d833f18f1eed90a36ace1f1d27961ffc8adcc14adbadab929f` |
+| `SHA256SUMS.txt` | 185 | `ec492b1d0291bab69ba5c78fffcbc7e58d962f2c1756ff0f3f30e207b2c3db5b` |
+
+库 ZIP 包含本地审计通过的 Maven 目录，桌面示例来自已完成运行检查的发行 JAR。标签内文档保留发布前检查状态；最终远程结果补录在 Release 和主分支文档中，不重打包已验证的附件或移动标签。
+
+远程审计和消费证据保存在 `build/release-1.3/jitpack-audit/artifact-audit.json`、`build/release-1.3/jitpack-status.json`、`build/release-1.3/remote-consumer-preflight.json`、`build/release-1.3/remote-consumer.log` 和 `build/release-1.3/remote-consumer.txt`；附件状态保存在 `build/release-1.3/github-release.json`。清理 build 会移除本机日志，公开记录以 GitHub Release 和 CI 附件为准。
 
 ## 未关闭事项
 
