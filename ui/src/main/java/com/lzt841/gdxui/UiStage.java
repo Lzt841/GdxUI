@@ -2,6 +2,7 @@ package com.lzt841.gdxui;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
+import com.badlogic.gdx.graphics.Camera;
 import com.badlogic.gdx.graphics.Cursor;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.math.Vector2;
@@ -39,10 +40,10 @@ public class UiStage extends Stage {
     private float uiScale = 1f;
     private float pixelDensity = 1f;
     private WidgetGroup safeContent;
-    // Safe-area geometry changes only when the viewport, scale or platform
-    // insets change. Keeping this dirty bit avoids doing graphics/insets
-    // queries and coordinate conversion on every Stage.act() for an otherwise
-    // idle stage.
+    // Viewports and cameras expose mutable public state. Check their actual
+    // projection inputs as well as explicit invalidation, so direct viewport
+    // updates do not leave the safe area at a previous size or position.
+    private final ContentBoundsState contentBoundsState = new ContentBoundsState();
     private boolean contentBoundsDirty = true;
     private boolean adjustingForKeyboard;
     private Actor unavailableKeyboardFocus;
@@ -87,22 +88,52 @@ public class UiStage extends Stage {
 
     private void updateContentBounds() {
         if (safeContent == null) return;
-        if (!contentBoundsDirty) return;
-        Rectangle bounds = getSafeBounds(contentBounds);
-        // Insets are refreshed from act() on every frame. Avoid touching the
-        // safe-area actor (and, in turn, revalidating its layout tree) when the
-        // computed rectangle has not changed. This is particularly important
-        // for non-continuous rendering and for desktop resize loops where the
-        // stage can receive many idle act() calls between actual insets
-        // changes.
-        if (safeContent.getX() == bounds.x && safeContent.getY() == bounds.y
-            && safeContent.getWidth() == bounds.width && safeContent.getHeight() == bounds.height) {
+        Viewport viewport = getViewport();
+        int width = Gdx.graphics == null ? viewport.getScreenWidth() : Gdx.graphics.getWidth();
+        int height = Gdx.graphics == null ? viewport.getScreenHeight() : Gdx.graphics.getHeight();
+        UiWindowInsets insets = ui.windowInsets();
+        if (contentBoundsDirty || !contentBoundsState.matches(viewport, width, height, insets)) {
+            getSafeBounds(contentBounds);
+            contentBoundsState.capture(viewport, width, height, insets);
             contentBoundsDirty = false;
-            return;
         }
-        safeContent.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
+        // Reuse the projected rectangle on idle frames. Also restore the
+        // framework-owned host if application code changed its bounds directly.
+        if (safeContent.getX() == contentBounds.x && safeContent.getY() == contentBounds.y
+            && safeContent.getWidth() == contentBounds.width && safeContent.getHeight() == contentBounds.height) return;
+        safeContent.setBounds(contentBounds.x, contentBounds.y, contentBounds.width, contentBounds.height);
         safeContent.validate();
-        contentBoundsDirty = false;
+    }
+
+    /** Snapshot of the state used by Viewport.unproject and windowBounds. */
+    private static final class ContentBoundsState {
+        private Viewport viewport;
+        private Camera camera;
+        private UiWindowInsets insets;
+        private int surfaceWidth, surfaceHeight, screenX, screenY, screenWidth, screenHeight;
+        private float worldWidth, worldHeight;
+        private final float[] inverseProjection = new float[16];
+
+        boolean matches(Viewport value, int width, int height, UiWindowInsets valueInsets) {
+            if (viewport != value || camera != value.getCamera() || insets != valueInsets
+                || surfaceWidth != width || surfaceHeight != height
+                || screenX != value.getScreenX() || screenY != value.getScreenY()
+                || screenWidth != value.getScreenWidth() || screenHeight != value.getScreenHeight()
+                || worldWidth != value.getWorldWidth() || worldHeight != value.getWorldHeight()) return false;
+            float[] current = camera.invProjectionView.val;
+            for (int i = 0; i < inverseProjection.length; i++)
+                if (inverseProjection[i] != current[i]) return false;
+            return true;
+        }
+
+        void capture(Viewport value, int width, int height, UiWindowInsets valueInsets) {
+            viewport = value; camera = value.getCamera(); insets = valueInsets;
+            surfaceWidth = width; surfaceHeight = height;
+            screenX = value.getScreenX(); screenY = value.getScreenY();
+            screenWidth = value.getScreenWidth(); screenHeight = value.getScreenHeight();
+            worldWidth = value.getWorldWidth(); worldHeight = value.getWorldHeight();
+            System.arraycopy(camera.invProjectionView.val, 0, inverseProjection, 0, inverseProjection.length);
+        }
     }
 
     void windowInsetsChanged() {

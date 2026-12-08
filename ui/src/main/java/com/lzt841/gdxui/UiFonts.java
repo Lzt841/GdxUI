@@ -996,8 +996,18 @@ public final class UiFonts implements Disposable {
                         && !supports(face, codePoint) && supportsCjk(codePoint);
                     if (cjkCharacter) selected = cjk;
                     BitmapFont.Glyph glyph = cachedGlyph(selected, codePoint);
-                    if (glyph == null) glyph = selected.getData().missingGlyph;
                     float factor = scaled / referenceSize;
+                    if (glyph == null && provider != null) {
+                        // DynamicRun reserves a full em for pending CJK and
+                        // the regular face's fallback advance for other missing
+                        // characters. A placeholder is its own run, so neither
+                        // adjacent glyph may kern across it.
+                        pen += (cjkCharacter ? referenceSize : fallbackWidth) * factor;
+                        previousFont = null;
+                        previousGlyph = null;
+                        continue;
+                    }
+                    if (glyph == null) glyph = selected.getData().missingGlyph;
                     if (glyph == null) {
                         pen += cjkCharacter ? scaled : fallbackXAdvance * factor;
                         previousFont = null;
@@ -1018,6 +1028,71 @@ public final class UiFonts implements Disposable {
             result[boundaryIndex] = pen;
         }
         return result;
+    }
+
+    /**
+     * Creates a temporary sequential measurement for an already resident,
+     * single-face paragraph. Returns {@code null} when the regular advance
+     * path is required for emoji, controls, missing glyphs or fallback faces.
+     * Use only during the current layout pass, before changing font metrics.
+     */
+    public LineMeasurement lineMeasurement(Layout owner, String paragraph, float size, boolean useMedium) {
+        if (disposed || emptyMeasurement(paragraph, size) || !Float.isFinite(size)) return null;
+        BitmapFont base = useMedium ? ensureMediumFont() : regular;
+        if (hasEmoji(base, paragraph)) return null;
+        UiFontProvider.Face face = faceForFont.get(base, UiFontProvider.Face.REGULAR);
+        for (int i = 0; i < paragraph.length(); i++) {
+            char character = paragraph.charAt(i);
+            if (Character.isSurrogate(character) || isFontControl(character)) return null;
+            BitmapFont.Glyph glyph = cachedGlyph(base, character);
+            if (glyph == null || provider != null && !supports(face, character)) return null;
+        }
+        // Do not allocate a paragraph-sized array for fallback text, whose
+        // exact measurement path still handles every candidate below.
+        BitmapFont.Glyph[] glyphs = new BitmapFont.Glyph[paragraph.length()];
+        for (int i = 0; i < glyphs.length; i++) glyphs[i] = cachedGlyph(base, paragraph.charAt(i));
+        trackMeasurement(owner, base, paragraph);
+        return new LineMeasurement(paragraph, glyphs, size * scaleMultiplier, referenceSize, provider != null);
+    }
+
+    /** Per-wrap cursor that preserves line-start kerning and the original float operation order. */
+    public static final class LineMeasurement {
+        private final String paragraph;
+        private final BitmapFont.Glyph[] glyphs;
+        private final float factor;
+        private final float scaledSize, referenceSize;
+        private final boolean scaleAtEnd;
+        private int lineStart = -1, position;
+        private float pen;
+        private BitmapFont.Glyph previous;
+
+        private LineMeasurement(String paragraph, BitmapFont.Glyph[] glyphs, float scaledSize, float referenceSize,
+                                boolean scaleAtEnd) {
+            this.paragraph = paragraph; this.glyphs = glyphs;
+            this.scaledSize = scaledSize; this.referenceSize = referenceSize;
+            this.factor = scaledSize / referenceSize; this.scaleAtEnd = scaleAtEnd;
+        }
+
+        /** Equivalent to measuring the substring; increasing ends reuse the preceding candidate. */
+        public float advance(int start, int end) {
+            if (start < 0 || end < start || end > glyphs.length) throw new IndexOutOfBoundsException();
+            if (lineStart != start || end < position) {
+                lineStart = position = start;
+                pen = 0;
+                previous = null;
+            }
+            while (position < end) {
+                BitmapFont.Glyph glyph = glyphs[position];
+                if (previous != null) {
+                    int kerning = previous.getKerning(paragraph.charAt(position));
+                    pen += scaleAtEnd ? kerning : kerning * factor;
+                }
+                pen += scaleAtEnd ? glyph.xadvance : glyph.xadvance * factor;
+                previous = glyph;
+                position++;
+            }
+            return Math.max(0, scaleAtEnd ? pen * scaledSize / referenceSize : pen);
+        }
     }
 
     private float advance(BitmapFont base, String value, float size) {

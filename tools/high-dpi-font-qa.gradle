@@ -1,0 +1,29 @@
+// Actual FreeType/GL checks with simulated density 1 / 1.5 / 2.
+// Exercises raster selection, baseline, caret vs rendered advance before/after
+// incremental delivery, cached/native pixels and unique atlas resource cost.
+// This is not a physical-device or subjective font-clarity acceptance test.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/high-dpi-font-qa')
+    def compileQa = desktop.tasks.register('compileHighDpiFontQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/HighDpiFontQaLauncher.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    desktop.tasks.register('highDpiFontQa', JavaExec) {
+        dependsOn compileQa
+        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        mainClass.set('HighDpiFontQaLauncher')
+        workingDir = gradle.rootProject.file('assets')
+        maxHeapSize = '256m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+        def label = (gradle.rootProject.findProperty('highDpiFontLabel') ?: 'current').toString()
+        args gradle.rootProject.file("build/visual-qa/high-dpi-font/${label}").absolutePath
+        if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+        group = 'verification'
+        description = 'Real GL density/raster/baseline/caret/cache correctness and atlas resource diagnostics.'
+    }
+}

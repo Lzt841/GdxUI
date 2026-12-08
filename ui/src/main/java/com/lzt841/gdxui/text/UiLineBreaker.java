@@ -1,6 +1,7 @@
 package com.lzt841.gdxui.text;
 
 import com.lzt841.gdxui.UiContext;
+import com.lzt841.gdxui.UiFonts;
 import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 
 import java.util.ArrayList;
@@ -44,6 +45,7 @@ public final class UiLineBreaker {
         // previous helpers used to rebuild its complete Unicode boundary arrays
         // for every candidate, including lookahead and whitespace handling.
         int[] boundaries = UiTextBoundary.boundaries(text);
+        UiFonts.LineMeasurement measurement = ui.fonts().lineMeasurement(owner, text, size, medium);
         int limit = boundaries.length - 1;
         int start = 0;
         int initial = out.size();
@@ -55,8 +57,8 @@ public final class UiLineBreaker {
             int previous = start;
             while (end < limit) {
                 int next = end + 1;
-                String candidate = text.substring(boundaries[start], boundaries[next]);
-                float candidateWidth = measure(ui, candidate, size, medium, owner, tracked);
+                float candidateWidth = measure(ui, text, boundaries[start], boundaries[next], size, medium,
+                    owner, tracked, measurement);
                 if (candidateWidth > width && end > start) {
                     if (lastWordBreak > start) end = lastWordBreak;
                     else end = previous;
@@ -69,7 +71,8 @@ public final class UiLineBreaker {
                 if (end < limit && isClosingPunctuation(text.codePointAt(boundaries[end]))) {
                     // Keep a closing mark with the preceding line. It is better to
                     // exceed the line by a mark than to leave punctuation stranded.
-                    float withClosing = measure(ui, text.substring(boundaries[start], boundaries[end + 1]), size, medium, owner, tracked);
+                    float withClosing = measure(ui, text, boundaries[start], boundaries[end + 1], size, medium,
+                        owner, tracked, measurement);
                     if (withClosing <= width || isCjk(text.codePointAt(boundaries[start]))) lastWordBreak = end + 1;
                 }
             }
@@ -88,7 +91,10 @@ public final class UiLineBreaker {
         if (out.size() == initial) out.add("");
     }
 
-    private static float measure(UiContext ui, String text, float size, boolean medium, Layout owner, boolean tracked) {
+    private static float measure(UiContext ui, String paragraph, int start, int end, float size, boolean medium,
+                                 Layout owner, boolean tracked, UiFonts.LineMeasurement measurement) {
+        if (measurement != null) return measurement.advance(start, end);
+        String text = paragraph.substring(start, end);
         if (tracked) return medium ? ui.fonts().mediumAdvance(owner, text, size) : ui.fonts().advance(owner, text, size);
         return medium ? ui.fonts().mediumAdvance(text, size) : ui.fonts().advance(text, size);
     }

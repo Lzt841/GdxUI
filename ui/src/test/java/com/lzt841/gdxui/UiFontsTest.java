@@ -9,6 +9,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.badlogic.gdx.utils.ObjectMap;
+import com.lzt841.gdxui.text.UiTextBoundary;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -290,6 +291,69 @@ class UiFontsTest {
             assertEquals(fonts.advance("AVA", 32), caret[3], .001f);
             assertEquals(180f, caret[3], .001f);
         } finally { fonts.dispose(); }
+    }
+
+    @Test void pendingCjkCaretsUseTheSameStandalonePlaceholderRunsAsTextLayout() {
+        StubProvider provider = new StubProvider();
+        UiFonts fonts = new UiFonts(provider);
+        GL20 previousGl = Gdx.gl;
+        Gdx.gl = (GL20)Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[]{GL20.class},
+            (proxy, method, args) -> null);
+        try {
+            fonts.requestGlyph('中');
+            fonts.requestGlyph('文');
+            // Make the CJK '?' distinctly narrower than the one-em placeholder.
+            provider.cjkFont.getData().getGlyph('?').xadvance = 5;
+            provider.cjkFont.getData().missingGlyph.setKerning('中', -3);
+            String text = "?中?文?";
+            for (float multiplier : new float[]{1, 1.6f, 2}) {
+                fonts.setScaleMultiplier(multiplier);
+                assertRegularCaretPrefixes(fonts, text, 13.37f);
+            }
+            fonts.maxGlyphsPerUpdate = 1;
+            assertEquals(1, fonts.update());
+            assertRegularCaretPrefixes(fonts, text, 13.37f);
+            assertEquals(1, fonts.update());
+            assertRegularCaretPrefixes(fonts, text, 13.37f);
+        } finally { Gdx.gl = previousGl; fonts.dispose(); }
+    }
+
+    @Test void unsupportedCharactersDoNotUseAnotherFacesMissingGlyphAdvanceOrKerning() {
+        UiFonts fonts = new UiFonts(new StubProvider());
+        try {
+            fonts.medium().getData().getGlyph('?').xadvance = 23;
+            fonts.mono().getData().getGlyph('?').xadvance = 19;
+            for (BitmapFont font : new BitmapFont[]{fonts.regular(), fonts.medium(), fonts.mono()}) {
+                font.getData().getGlyph('?').setKerning('\u0378', -7);
+                font.getData().getGlyph('?').setKerning('?', -9);
+            }
+            for (float multiplier : new float[]{1, 1.6f, 2}) {
+                fonts.setScaleMultiplier(multiplier);
+                assertAllCaretPrefixes(fonts, "?\u0378?\u0378??", 13.37f);
+            }
+        } finally { fonts.dispose(); }
+    }
+
+    private static void assertAllCaretPrefixes(UiFonts fonts, String text, float size) {
+        int[] boundaries = UiTextBoundary.boundaries(text);
+        float[][] carets = {fonts.caretAdvances(text, boundaries, size),
+            fonts.mediumCaretAdvances(text, boundaries, size), fonts.monoCaretAdvances(text, boundaries, size)};
+        for (int boundary = 0; boundary < boundaries.length; boundary++) {
+            String prefix = text.substring(0, boundaries[boundary]);
+            assertEquals(fonts.advance(prefix, size), carets[0][boundary], .0001f, "regular at " + boundaries[boundary]);
+            assertEquals(fonts.mediumAdvance(prefix, size), carets[1][boundary], .0001f, "medium at " + boundaries[boundary]);
+            assertEquals(fonts.monoAdvance(prefix, size), carets[2][boundary], .0001f, "mono at " + boundaries[boundary]);
+        }
+    }
+
+    private static void assertRegularCaretPrefixes(UiFonts fonts, String text, float size) {
+        int[] boundaries = UiTextBoundary.boundaries(text);
+        float[] carets = fonts.caretAdvances(text, boundaries, size);
+        for (int boundary = 0; boundary < boundaries.length; boundary++) {
+            String prefix = text.substring(0, boundaries[boundary]);
+            assertEquals(fonts.advance(prefix, size), carets[boundary], .0001f,
+                "regular at " + boundaries[boundary]);
+        }
     }
 
     @Test void centeredDrawOriginPlacesTheGlyphQuadAtTheBoxCenter() {
