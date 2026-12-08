@@ -119,6 +119,26 @@ class UiFontsTest {
         } finally { fonts.dispose(); }
     }
 
+    @Test void requestedMonoFaceIsCreatedOnTheNextRenderThreadUpdate() {
+        StubProvider provider = new StubProvider();
+        UiFonts fonts = new UiFonts(provider);
+        GL20 previousGl = Gdx.gl;
+        try {
+            assertFalse(fonts.isMonoFontReady());
+            fonts.requestMonoFont(); fonts.requestMonoFont();
+            assertFalse(fonts.isMonoFontReady());
+            assertEquals(0, provider.monoCreations, "A deferred request must not generate a face during the current draw");
+
+            Gdx.gl = (GL20)Proxy.newProxyInstance(GL20.class.getClassLoader(), new Class<?>[]{GL20.class},
+                (proxy, method, args) -> null);
+            assertEquals(0, fonts.update(), "Face setup is not a delivered glyph/page count");
+            assertTrue(fonts.isMonoFontReady());
+            assertEquals(1, provider.monoCreations);
+            fonts.requestMonoFont(); assertEquals(0, fonts.update());
+            assertEquals(1, provider.monoCreations, "Repeated requests retain the created face");
+        } finally { Gdx.gl = previousGl; fonts.dispose(); }
+    }
+
     @Test void disposedCollectionsCannotCreateDeferredFacesOrEditorFonts() {
         StubProvider provider = new StubProvider();
         UiFonts fonts = new UiFonts(provider);

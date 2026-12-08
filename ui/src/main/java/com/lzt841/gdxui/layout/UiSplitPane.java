@@ -149,7 +149,13 @@ public class UiSplitPane extends WidgetGroup implements UiCursorTarget, UiGestur
         if (!isTreeVisible()) cancelDrag(true);
         super.act(delta);
     }
-    public UiSplitPane minimumPaneWidth(float minimum) { this.minimum = Math.max(0, minimum); invalidate(); return this; }
+    public UiSplitPane minimumPaneWidth(float minimum) {
+        if (!Float.isFinite(minimum) || minimum < 0) throw new IllegalArgumentException("Minimum pane width must be finite and nonnegative");
+        if (this.minimum == minimum) return this;
+        this.minimum = minimum;
+        invalidate();
+        return this;
+    }
     private float splitX() { float min = Math.min(minimum, getWidth() / 2); return Math.max(min, Math.min(getWidth() - min, getWidth() * ratio)); }
     @Override public Actor hit(float x, float y, boolean touchable) {
         if ((!touchable || getTouchable() != Touchable.disabled) && isDividerHit(x, y)) return this;

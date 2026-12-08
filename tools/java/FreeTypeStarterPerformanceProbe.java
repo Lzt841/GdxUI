@@ -63,7 +63,9 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
             batch.setProjectionMatrix(camera.combined); initAllocations();
             for (Face face : new Face[]{Face.REGULAR, Face.MEDIUM, Face.MONO}) {
                 String current = FreeTypeUiFontProvider.starterCharacters(face);
-                check(sameCharacterSet(OLD_STARTER, current), face + " retains the full original starter set");
+                if (face == Face.MONO)
+                    check(sameCharacterSet(FreeTypeFontGenerator.DEFAULT_CHARS, current), "MONO starts with printable ASCII and loads other text incrementally");
+                else check(sameCharacterSet(OLD_STARTER, current), face + " retains the full original starter set");
                 verify(face, current);
                 measure(face, current);
             }
@@ -99,13 +101,13 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
     private void verify(Face face, String current) {
         OwnedFont old = null, optimized = null;
         try {
-            old = build(face, OLD_STARTER); optimized = build(face, current);
-            compareData(face, old, optimized, OLD_STARTER);
+            old = build(face, OLD_STARTER, true); optimized = build(face, current, currentKerning(face));
+            compareData(face, old, optimized, current);
             check(Arrays.equals(pixels(old.font, face + "-old-starter.png", current),
                 pixels(optimized.font, face + "-new-starter.png", current)), face + " original starter native pixels are byte-identical");
             verifySampling(face, "starter", old.font, optimized.font, current);
             extend(old); extend(optimized);
-            compareData(face, old, optimized, OLD_STARTER + INCREMENTAL);
+            compareData(face, old, optimized, current + INCREMENTAL);
             check(Arrays.equals(pixels(old.font, face + "-old-incremental.png", current + INCREMENTAL),
                 pixels(optimized.font, face + "-new-incremental.png", current + INCREMENTAL)), face + " incremental native pixels are byte-identical");
             verifySampling(face, "incremental", old.font, optimized.font, current + INCREMENTAL);
@@ -245,7 +247,7 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
         for (int pair = 0; pair < PAIRS; pair++) for (int order = 0; order < 2; order++) {
             int variant = (pair + order) & 1;
             Gdx.gl.glFinish(); long allocatedBefore = allocated(); long started = System.nanoTime();
-            OwnedFont generated = build(face, variant == 0 ? OLD_STARTER : current);
+            OwnedFont generated = build(face, variant == 0 ? OLD_STARTER : current, variant == 0 || currentKerning(face));
             long elapsed = System.nanoTime() - started, allocated = allocated() - allocatedBefore;
             times[variant][pair] = elapsed; allocations[variant][pair] = allocationMethod == null ? -1 : allocated;
             try { Gdx.gl.glFinish(); }
@@ -261,7 +263,7 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
                 .append(percentile(allocations[variant], .5)).append('\t').append(percentile(allocations[variant], .95)).append('\n');
     }
 
-    private static OwnedFont build(Face face, String characters) {
+    private static OwnedFont build(Face face, String characters, boolean kerning) {
         OwnedFont owned = new OwnedFont();
         try {
             String path = "gdxui/fonts/" + (face == Face.MEDIUM ? "inter-medium.ttf" : face == Face.MONO ? "jetbrains-mono.ttf" : "inter-regular.ttf");
@@ -270,7 +272,7 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
             FreeTypeFontGenerator.FreeTypeFontParameter parameter = new FreeTypeFontGenerator.FreeTypeFontParameter();
             owned.packer = FreeTypeUiFontProvider.createAtlasPacker(); parameter.packer = owned.packer;
             parameter.size = 32; parameter.incremental = true; parameter.characters = characters;
-            FreeTypeUiFontProvider.configureAntialiasing(parameter); parameter.renderCount = 1; parameter.kerning = true;
+            FreeTypeUiFontProvider.configureAntialiasing(parameter); parameter.renderCount = 1; parameter.kerning = kerning;
             FreeTypeUiFontProvider.configureTextureSampling(parameter);
             owned.data = new UiFreeTypeFontData(); owned.font = owned.generator.generateFont(parameter, owned.data);
             owned.font.setUseIntegerPositions(false); owned.font.getData().markupEnabled = false;
@@ -278,6 +280,8 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
             return owned;
         } catch (RuntimeException | Error failure) { owned.dispose(); throw failure; }
     }
+
+    private static boolean currentKerning(Face face) { return face != Face.CJK && face != Face.MONO; }
 
     private static boolean sameCharacterSet(String a, String b) {
         boolean[] first = new boolean[Character.MAX_VALUE + 1], second = first.clone();

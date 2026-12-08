@@ -6,12 +6,12 @@ it again against JitPack after the tagged build completes:
 
 ```powershell
 python tools/verify-release-artifacts.py `
-  --version v1.3.0 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.4.0 --commit YOUR_FULL_GIT_COMMIT `
   --repository D:/Project/GdxUI/build/release-repository `
   --output build/release-1.3/local-audit
 
 python tools/verify-release-artifacts.py `
-  --version v1.3.0 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.4.0 --commit YOUR_FULL_GIT_COMMIT `
   --repository https://jitpack.io `
   --output build/release-1.3/jitpack-audit
 ```

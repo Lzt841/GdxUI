@@ -21,6 +21,9 @@ import java.util.Map;
 public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable {
     private static final String STARTER_SYMBOLS = " ?!.,:;+-*/=()[]{}<>_#%&@'\"\\|~^$€£¥…—–•×÷←↑→↓✓●○□≤≥∞";
     private static final String LATIN_STARTER = uniqueCharacters(FreeTypeFontGenerator.DEFAULT_CHARS + STARTER_SYMBOLS);
+    // Code and editor text commonly use printable ASCII. Keep the Mono atlas
+    // starter small; UiFonts requests any accented or non-Latin glyph on demand.
+    private static final String MONO_STARTER = uniqueCharacters(FreeTypeFontGenerator.DEFAULT_CHARS);
     private static final int MAX_TEXTURE_SIZE = 1024;
     /** Two transparent pixels protect linear filtering without wasting mipmap gutters. */
     private static final int ATLAS_PADDING = 2;
@@ -52,7 +55,9 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         // made diagonals and rounded strokes look stair-stepped after scaling.
         configureAntialiasing(parameter);
         parameter.renderCount = 1;
-        parameter.kerning = face != Face.CJK;
+        // JetBrains Mono has no kerning pairs; asking FreeType to probe the
+        // starter set adds quadratic native work without changing its layout.
+        parameter.kerning = face != Face.CJK && face != Face.MONO;
         configureTextureSampling(parameter);
         BitmapFont font;
         UiFreeTypeFontData data = new UiFreeTypeFontData();
@@ -73,7 +78,10 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         return font;
     }
 
-    static String starterCharacters(Face face) { return face == Face.CJK ? "?" : LATIN_STARTER; }
+    static String starterCharacters(Face face) {
+        if (face == Face.CJK) return "?";
+        return face == Face.MONO ? MONO_STARTER : LATIN_STARTER;
+    }
 
     private static String uniqueCharacters(String characters) {
         // FreeType visits the original character array for its height scan,

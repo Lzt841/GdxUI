@@ -18,6 +18,7 @@ import com.lzt841.gdxui.UiStage;
 import com.lzt841.gdxui.UiTheme;
 import com.lzt841.gdxui.freetype.FreeTypeUiFontProvider;
 import com.lzt841.gdxui.widget.UiLabel;
+import com.lzt841.gdxui.widget.UiScrollPane;
 import com.lzt841.ui.demo.ComponentGallery;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -57,6 +58,8 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
     private ComponentGallery gallery;
     private boolean complete, disposed;
     private boolean emojiContentRecorded;
+    private final boolean scrollGalleryForQa = Boolean.parseBoolean(System.getProperty("gdxui.qa.startup.scrollGallery", "false"));
+    private boolean galleryScrollComplete;
 
     private StartupPerformanceQaLauncher(String scene, int width, int height, FileHandle output) {
         this.scene = scene; this.width = width; this.height = height; this.output = output;
@@ -200,6 +203,7 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
             long cleared = System.nanoTime(), cpuCleared = cpuClock.read(); provider.phase = Phase.ACT;
             stage.act(1f / 60f);
             long acted = System.nanoTime(), cpuActed = cpuClock.read(); provider.phase = Phase.DRAW;
+            if (scrollGalleryForQa && "gallery".equals(scene)) advanceGalleryScrollForQa();
             stage.draw();
             long drawn = System.nanoTime(), cpuDrawn = cpuClock.read(); provider.phase = Phase.GPU_FINISH;
             Gdx.gl.glFinish();
@@ -248,7 +252,7 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
                 && generation == initialGeneration ? stable + 1 : 0;
             initialGeneration = generation;
             frame++;
-            if (stable >= STABLE_FRAMES) {
+            if (stable >= STABLE_FRAMES && (!scrollGalleryForQa || !"gallery".equals(scene) || galleryScrollComplete)) {
                 if ("emoji".equals(scene) && ui.fonts().emoji().getResourceStats().atlasPages == 0)
                     throw new AssertionError("Emoji workload settled without loading its real atlas pages");
                 if (Gdx.gl.glGetError() != GL20.GL_NO_ERROR) throw new AssertionError("GL error during startup workload");
@@ -284,6 +288,7 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
             + "\ngl_vendor=" + Gdx.gl.glGetString(GL20.GL_VENDOR) + "\ngl_renderer=" + Gdx.gl.glGetString(GL20.GL_RENDERER)
             + "\ngl_version=" + Gdx.gl.glGetString(GL20.GL_VERSION) + "\nframes_until_24_stable=" + frame
             + "\nmax_glyphs_per_update=" + ui.fonts().maxGlyphsPerUpdate + "\nmax_pages_per_update=" + ui.fonts().maxPagesPerUpdate
+            + "\ngallery_scroll_qa=" + scrollGalleryForQa + "\ngallery_scroll_complete=" + galleryScrollComplete
             + "\nWall and current-thread CPU times are inclusive; do not add nested provider times to lifecycle/frame times."
             + "\nCPU -1 means unavailable, a failed sample, or a launch/render thread mismatch for a launch span."
             + "\nWall and CPU clocks have separate reads and finite resolution; short spans may report CPU above wall."
@@ -306,6 +311,30 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
         Pixmap pixmap = ScreenUtils.getFrameBufferPixmap(0, 0, Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight());
         try { PixmapIO.writePNG(output.child(name), pixmap, -1, true); }
         finally { pixmap.dispose(); }
+    }
+
+    /** Drives the real scroll path to prove each deferred catalog batch remains reachable. */
+    private void advanceGalleryScrollForQa() {
+        if (gallery == null) return;
+        try {
+            java.lang.reflect.Field matchesField = ComponentGallery.class.getDeclaredField("componentMatches");
+            java.lang.reflect.Field shownField = ComponentGallery.class.getDeclaredField("componentCardsShown");
+            java.lang.reflect.Field scrollField = ComponentGallery.class.getDeclaredField("currentScroll");
+            matchesField.setAccessible(true); shownField.setAccessible(true); scrollField.setAccessible(true);
+            java.util.List<?> matches = (java.util.List<?>)matchesField.get(gallery);
+            UiScrollPane scroll = (UiScrollPane)scrollField.get(gallery);
+            int shown = shownField.getInt(gallery);
+            if (matches == null || scroll == null) return;
+            scroll.setSmoothScrolling(false);
+            scroll.validate();
+            if (shown >= matches.size()) {
+                galleryScrollComplete = true;
+                return;
+            }
+            scroll.setScrollY(scroll.getMaxY());
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Unable to drive the deferred component catalog", failure);
+        }
     }
 
     private void row(String name, long nanos, long cpuNanos, String notes) {

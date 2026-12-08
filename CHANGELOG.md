@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 — 2026-12-08
+
+- Defer Mono font creation to the render-thread update path, reduce its starter glyph set to printable ASCII, and preserve metrics, kerning behavior and native pixels for existing starter text.
+- Build only the first visible component-gallery row before the first draw, append remaining cards in bounded viewport-driven batches, and verify complete catalog scrolling at desktop and phone-sized windows.
+- Reuse a continuous monospace measurement cursor while wrapping `UiTextArea` lines, preserving exact kerning advances and falling back safely for dynamic glyphs, Emoji and controls.
+- Make compact-window resize hit testing choose one valid edge when touch insets overlap, and reject non-finite or negative split-pane minimum widths.
+- Record the tenth and eleventh performance and interaction-boundary passes in [PERFORMANCE_OPTIMIZATION_ROUND10_2026_12_08.md](docs/PERFORMANCE_OPTIMIZATION_ROUND10_2026_12_08.md) and [PERFORMANCE_OPTIMIZATION_ROUND11_2026_12_08.md](docs/PERFORMANCE_OPTIMIZATION_ROUND11_2026_12_08.md).
+
 ## 1.3.0 — 2026-12-08
 
 - Add a platform-neutral `UiStage.back()` contract and `UiBackHandler` surfaces. Menus, dialogs and picker popups consume one back action at a time, discard unconfirmed drafts safely, preserve focus restoration and reject stale popup instances.

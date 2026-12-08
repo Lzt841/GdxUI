@@ -42,6 +42,7 @@ public final class UiFonts implements Disposable {
     // and uploading two additional pages during context construction made the
     // first frame wait even when those faces were never used.
     private BitmapFont medium, mono;
+    private boolean monoFaceRequested;
     // The Noto source is much larger than the Latin faces. Load it only when
     // text actually needs a glyph outside the selected Latin face.
     private BitmapFont cjk;
@@ -265,6 +266,14 @@ public final class UiFonts implements Disposable {
     public BitmapFont regular() { return regular; }
     public BitmapFont medium() { return ensureMediumFont(); }
     public BitmapFont mono() { return ensureMonoFont(); }
+    /** Returns whether the monospace face is already available without creating it. */
+    public boolean isMonoFontReady() { return mono != null; }
+    /** Queues lazy monospace-face creation for the next render-thread font update. */
+    public synchronized void requestMonoFont() {
+        if (disposed || mono != null || !lazyLatinFaces || monoFaceRequested) return;
+        monoFaceRequested = true;
+        requestRendering();
+    }
 
     private BitmapFont ensureMediumFont() {
         if (medium != null) return medium;
@@ -284,6 +293,7 @@ public final class UiFonts implements Disposable {
         if (!lazyLatinFaces) throw new IllegalStateException("Monospace font is unavailable");
         mono = provider == null ? loadLatin("jetbrains-mono")
             : createProvided(provider, UiFontProvider.Face.MONO);
+        monoFaceRequested = false;
         allFonts.add(mono);
         createdFonts.add(mono);
         mirrorLoadedCjkGlyphs(mono);
@@ -434,10 +444,11 @@ public final class UiFonts implements Disposable {
     /** Loads incremental glyphs and bounded CJK/Emoji textures. Must be called on the GL/render thread. */
     public synchronized int update() {
         if (disposed || draining) return 0;
+        boolean monoWork = mono == null && monoFaceRequested;
         boolean fontWork = (provider == null && maxPagesPerUpdate > 0 && pendingPages.size > 0)
             || (provider != null && maxGlyphsPerUpdate > 0 && pendingGlyphs.size > 0);
         boolean emojiWork = maxPagesPerUpdate > 0 && emojiRenderer.needsUpdate();
-        if (!fontWork && !emojiWork) return 0;
+        if (!monoWork && !fontWork && !emojiWork) return 0;
         assertRenderThread();
         int loaded = 0;
         int pagesLoaded = 0;
@@ -447,6 +458,7 @@ public final class UiFonts implements Disposable {
         attemptedGlyphs.clear();
         draining = true;
         try {
+            if (monoWork) ensureMonoFont();
             if (provider != null && maxGlyphsPerUpdate > 0) {
                 int attempted = 0;
                 while (attempted < maxGlyphsPerUpdate && pendingGlyphs.size > 0) {
@@ -1039,6 +1051,20 @@ public final class UiFonts implements Disposable {
     public LineMeasurement lineMeasurement(Layout owner, String paragraph, float size, boolean useMedium) {
         if (disposed || emptyMeasurement(paragraph, size) || !Float.isFinite(size)) return null;
         BitmapFont base = useMedium ? ensureMediumFont() : regular;
+        return lineMeasurement(owner, paragraph, size, base);
+    }
+
+    /**
+     * Creates the same allocation-free candidate cursor for monospace editor
+     * wrapping that {@link #lineMeasurement(Layout, String, float, boolean)}
+     * provides for regular and medium text.
+     */
+    public LineMeasurement monoLineMeasurement(Layout owner, String paragraph, float size) {
+        if (disposed || emptyMeasurement(paragraph, size) || !Float.isFinite(size)) return null;
+        return lineMeasurement(owner, paragraph, size, ensureMonoFont());
+    }
+
+    private LineMeasurement lineMeasurement(Layout owner, String paragraph, float size, BitmapFont base) {
         if (hasEmoji(base, paragraph)) return null;
         UiFontProvider.Face face = faceForFont.get(base, UiFontProvider.Face.REGULAR);
         for (int i = 0; i < paragraph.length(); i++) {

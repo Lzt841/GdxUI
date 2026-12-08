@@ -1,6 +1,6 @@
 # Release process
 
-GdxUI publishes library artifacts from the `Lzt841/GdxUI` GitHub repository through JitPack. The current release version is `1.3.0`, tagged `v1.3.0`; the original `v1.0.0`, `v1.1.0` and `v1.2.0` tags are preserved. These instructions describe the required process; a configuration file or local publication alone is not evidence that the remote JitPack build succeeded.
+GdxUI publishes library artifacts from the `Lzt841/GdxUI` GitHub repository through JitPack. The current release version is `1.4.0`, tagged `v1.4.0`; the original `v1.0.0`, `v1.1.0`, `v1.2.0` and `v1.3.0` tags are preserved. These instructions describe the required process; a configuration file or local publication alone is not evidence that the remote JitPack build succeeded.
 
 ## Artifacts and coordinates
 
@@ -20,7 +20,7 @@ repositories {
     }
 }
 dependencies {
-    implementation 'com.github.Lzt841.GdxUI:ui:v1.3.0'
+    implementation 'com.github.Lzt841.GdxUI:ui:v1.4.0'
 }
 ```
 
@@ -54,7 +54,7 @@ Run Gradle tasks sequentially in this repository to avoid concurrent asset synch
   -PdesktopOnly=true --console=plain --max-workers=1
 
 .\gradlew.bat publishToMavenLocal -PlibraryOnly=true `
-  '-Pgroup=com.github.Lzt841.GdxUI' '-Pversion=v1.3.0' `
+  '-Pgroup=com.github.Lzt841.GdxUI' '-Pversion=v1.4.0' `
   --console=plain --max-workers=1
 
 .\gradlew.bat :lwjgl3:jar -PdesktopOnly=true `
@@ -69,7 +69,7 @@ The independent [release consumer](../tools/release-consumer/README.md) compiles
 
 ```powershell
 .\gradlew.bat -p tools/release-consumer verifyReleaseConsumer `
-  '-PreleaseVersion=v1.3.0' `
+  '-PreleaseVersion=v1.4.0' `
   '-PpublicationRepository=C:/Users/YOUR_USER/.m2/repository' `
   --console=plain --max-workers=1
 ```
@@ -84,15 +84,15 @@ Update the showcase footer version in `ComponentGallery` and run the distributab
   :lwjgl3:packagedComponentExpansionQa -PdesktopOnly=true --max-workers=1
 ```
 
-These tasks resolve application classes and runtime assets only from the packaged showcase JAR. The second runs all 318 component captures at 320×640. Audit all 45 Maven files locally and remotely with [verify-release-artifacts.py](../tools/VERIFY_RELEASE_ARTIFACTS.md); the independent consumer additionally verifies all eighteen documentation classifiers. The [1.3 verification record](RELEASE_1_3.md) describes the current release scope, remote results and remaining platform limits; the [1.2 record](RELEASE_1_2.md) retains the preceding release evidence.
+These tasks resolve application classes and runtime assets only from the packaged showcase JAR. The second runs all 318 component captures at 320×640. Audit all 45 Maven files locally and remotely with [verify-release-artifacts.py](../tools/VERIFY_RELEASE_ARTIFACTS.md); the independent consumer additionally verifies all eighteen documentation classifiers. The [1.4 verification record](RELEASE_1_4.md) describes the current release scope; the [1.3 verification record](RELEASE_1_3.md) retains the preceding release evidence, remote results and remaining platform limits; the [1.2 record](RELEASE_1_2.md) retains the preceding release evidence.
 
 ## Publish GitHub and JitPack
 
 1. Review the initial tracked file list and ignore rules. Keep generated build directories, caches, local SDK configuration, diagnostics and temporary source assets out of the repository. Preserve runtime font/emoji resources and their bundled license notices.
-2. Push the reviewed source commit to `Lzt841/GdxUI` and wait for the applicable build checks. Create the annotated `v1.3.0` tag on that validated commit and push it.
-3. Create a GitHub Release for that exact tag, using the `1.3.0` changelog entry and the actual validation results as release notes. Upload only verified distributable artifacts and their checksums.
+2. Push the reviewed source commit to `Lzt841/GdxUI` and wait for the applicable build checks. Create the annotated `v1.4.0` tag on that validated commit and push it.
+3. Create a GitHub Release for that exact tag, using the `1.4.0` changelog entry and the actual validation results as release notes. Upload only verified distributable artifacts and their checksums.
 4. Request the tagged build on JitPack. Follow the build status and log until it succeeds or reports an actionable failure; merely sending a build request is not successful publication.
-5. Resolve all nine module POMs and their main artifacts from JitPack. Resolve Java and Android consumers separately so platform variant selection is exercised, and check that cross-module POM dependencies use `v1.3.0`.
+5. Resolve all nine module POMs and their main artifacts from JitPack. Resolve Java and Android consumers separately so platform variant selection is exercised, and check that cross-module POM dependencies use `v1.4.0`.
 6. Record the Git commit, tag, GitHub Release, JitPack build status and dependency-resolution result in the release notes or release evidence. If a remote build fails, fix the configuration before publishing a new tag; avoid changing an already distributed release tag.
 
 GitHub credentials belong in the host credential manager or the CI secret store. JitPack builds public source from the Git tag; a local Gradle cache and workstation-specific SDK settings cannot be prerequisites for reproducing the build.

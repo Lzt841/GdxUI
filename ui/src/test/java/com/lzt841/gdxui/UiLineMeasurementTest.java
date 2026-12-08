@@ -35,6 +35,23 @@ class UiLineMeasurementTest {
         }
     }
 
+    @Test void monospaceCandidatesMatchTheEditorAdvanceOracle() {
+        for (boolean provider : new boolean[]{false, true}) {
+            try (Fixture f = provider ? Fixture.provider(48, '\0') : Fixture.bitmap(48)) {
+                f.fonts.setScaleMultiplier(1.6f);
+                String paragraph = "AVATAR To ijj 123";
+                UiFonts.LineMeasurement measurement = f.fonts.monoLineMeasurement(null, paragraph, 13.37f);
+                assertNotNull(measurement);
+                for (int start = 0; start <= paragraph.length(); start++) {
+                    for (int end = start; end <= paragraph.length(); end++) {
+                        float expected = f.fonts.monoAdvance(paragraph.substring(start, end), 13.37f);
+                        assertAdvanceBits(expected, measurement.advance(start, end), "mono range " + start + ":" + end);
+                    }
+                }
+            }
+        }
+    }
+
     @Test void emptyRangesResetKerningAndInvalidBoundsDoNotCorruptTheNextCandidate() {
         for (boolean provider : new boolean[]{false, true}) {
             try (Fixture f = provider ? Fixture.provider(48, '\0') : Fixture.bitmap(48)) {

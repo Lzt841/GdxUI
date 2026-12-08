@@ -22,6 +22,13 @@ class UiSplitPaneGestureTest {
         assertTrue(UiSplitPane.ownsPointerGesture(true, true, -2, 12));
     }
 
+    @Test void minimumPaneWidthRejectsNonFiniteValues() {
+        UiSplitPane split = new UiSplitPane(NoGlUiContext.create(), new Actor(), new Actor());
+        assertThrows(IllegalArgumentException.class, () -> split.minimumPaneWidth(Float.NaN));
+        assertThrows(IllegalArgumentException.class, () -> split.minimumPaneWidth(Float.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> split.minimumPaneWidth(-1));
+    }
+
     @Test void arrowKeysFromPaneContentDoNotResizeTheSplit() {
         Actor first = new Actor(), second = new Actor();
         UiSplitPane split = new UiSplitPane(NoGlUiContext.create(), first, second);

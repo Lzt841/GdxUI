@@ -12,6 +12,7 @@ import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.lzt841.gdxui.UiContext;
+import com.lzt841.gdxui.UiFonts;
 import com.lzt841.gdxui.UiCaretTarget;
 import com.lzt841.gdxui.UiControl;
 import com.lzt841.gdxui.UiGestureTarget;
@@ -682,13 +683,20 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
             }
             int chunkStart = start;
             int boundaryIndex = java.util.Arrays.binarySearch(boundaries, start);
+            String paragraph = model.getText().substring(start, end);
+            UiFonts.LineMeasurement paragraphMeasurement = ui.fonts().monoLineMeasurement(this, paragraph, FONT_SIZE);
             while (chunkStart < end) {
                 int cursor = chunkStart, lastBreakEnd = -1;
                 int nextBoundaryIndex = boundaryIndex;
                 float width = 0;
                 while (cursor < end) {
                     int next = boundaries[nextBoundaryIndex + 1];
-                    float glyph = ui.fonts().monoAdvance(model.getText().substring(cursor, next), FONT_SIZE);
+                    float glyph;
+                    if (paragraphMeasurement != null) {
+                        glyph = paragraphMeasurement.advance(cursor - start, next - start);
+                    } else {
+                        glyph = ui.fonts().monoAdvance(model.getText().substring(cursor, next), FONT_SIZE);
+                    }
                     if (width + glyph > wrapWidth && cursor > chunkStart) break;
                     width += glyph;
                     if (Character.isWhitespace(model.getText().charAt(cursor))) lastBreakEnd = next;

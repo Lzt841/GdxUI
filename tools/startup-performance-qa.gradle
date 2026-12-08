@@ -57,6 +57,8 @@ gradle.projectsEvaluated {
             }
             if (gradle.rootProject.hasProperty('startupCpu'))
                 systemProperty 'gdxui.qa.startup.cpu', gradle.rootProject.property('startupCpu').toString()
+            if (gradle.rootProject.hasProperty('startupScrollGallery'))
+                systemProperty 'gdxui.qa.startup.scrollGallery', gradle.rootProject.property('startupScrollGallery').toString()
             if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
             group = 'verification'
             description = "Actual-GL first-use ${scene}: inclusive wall/thread CPU phases, font-provider calls and first/settled frames."

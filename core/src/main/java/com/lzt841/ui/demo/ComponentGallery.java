@@ -64,6 +64,10 @@ public final class ComponentGallery extends Table implements Disposable {
     private final UiContext ui;
     private final Table page = new Table();
     private Table currentBody;
+    private Table componentGrid;
+    private List<Demo> componentMatches;
+    private int componentCardsShown, componentColumns;
+    private boolean firstPageDrawComplete;
     private Table spacingPreview;
     private UiTextField search;
     private UiSelect pageSelectorControl;
@@ -84,6 +88,7 @@ public final class ComponentGallery extends Table implements Disposable {
     private float lazyScrollX = Float.NaN, lazyScrollY = Float.NaN, lazyWidth = Float.NaN, lazyHeight = Float.NaN, lazyContentHeight = Float.NaN;
     private boolean lazyScanRequested = true;
     private long previewBuildCount, codeFitBuildCount, ratingFormatCount;
+    private static final int COMPONENT_CARD_BATCH_SIZE = 4;
     private final Map<String, Supplier<Actor>> extensionPages = new LinkedHashMap<String, Supplier<Actor>>();
     private final Deque<String> pageHistory = new ArrayDeque<String>();
     private boolean changingPage;
@@ -216,7 +221,7 @@ public final class ComponentGallery extends Table implements Disposable {
         versionTitle.add(new UiLabel(ui, "Built for real apps", 12).medium()).growX().left();
         version.add(versionTitle).growX(); version.row();
         version.add(muted("Small details. Better experiences.", 10)).left().padTop(7); version.row();
-        version.add(new UiBadge(ui, "v1.3.0", UiBadge.Tone.ACCENT)).left().padTop(12);
+        version.add(new UiBadge(ui, "v1.4.0", UiBadge.Tone.ACCENT)).left().padTop(12);
         rail.add(version).growX().padBottom(17); rail.row();
         Table profile = new Table();
         profile.add(new Avatar()).size(30).padRight(10);
@@ -349,6 +354,8 @@ public final class ComponentGallery extends Table implements Disposable {
     private void rebuildPage() {
         page.clearChildren();
         activePreviews.clear(); currentScroll = null; lazyScanRequested = true;
+        componentGrid = null; componentMatches = null; componentCardsShown = 0; componentColumns = 0;
+        firstPageDrawComplete = false;
         if (ui.stage().getKeyboardFocus() != search) ui.stage().setKeyboardFocus(null);
         Table body = new Table(); body.top().left().pad(ui.metrics().margin(compact ? 25 : 32));
         currentBody = body;
@@ -398,21 +405,24 @@ public final class ComponentGallery extends Table implements Disposable {
         }
         body.add(filterRow).growX().padBottom(23); body.row();
         Table grid = new Table();
-        int count = 0, columns = singleColumn ? 1 : 2;
+        int columns = singleColumn ? 1 : 2;
         String normalizedQuery = query.toLowerCase(Locale.ROOT);
-        Demo onlyMatch = null;
+        List<Demo> matches = new ArrayList<Demo>();
         for (Demo demo : componentDemos()) {
             if (!matches(demo, normalizedQuery)) continue;
-            grid.add(demoCard(demo)).growX().minWidth(0).uniformX().top().padBottom(20)
-                .padRight(columns == 2 && count % 2 == 0 ? 10 : 0).padLeft(columns == 2 && count % 2 == 1 ? 10 : 0);
-            onlyMatch = demo;
-            count++; if (count % columns == 0) grid.row();
+            matches.add(demo);
         }
-        // A directly requested sample stays available to keyboard navigation and
-        // programmatic inspection immediately, as before. The full catalog is lazy.
-        if (count == 1) onlyMatch.preview.ensureCreated();
-        if (count % columns != 0) grid.add().growX().minWidth(0).uniformX();
-        if (count == 0 && !query.isEmpty()) {
+        componentMatches = matches;
+        componentGrid = grid;
+        componentColumns = columns;
+        // Build only the first visible row before the first frame. Remaining
+        // cards retain their measured placeholder height and are appended once
+        // the page has drawn or the user approaches the viewport end.
+        appendComponentCards(columns);
+        // Keep a directly searched sample available to keyboard navigation and
+        // programmatic inspection immediately, even when it is the only result.
+        if (matches.size() == 1) matches.get(0).preview.ensureCreated();
+        if (matches.isEmpty() && !query.isEmpty()) {
             UiPanel empty = new UiPanel(ui); empty.add(new UiLabel(ui, "No components found", 17).medium()).pad(25); empty.row();
             empty.add(muted("Try a different search or component category.", 13)).padBottom(25); grid.add(empty).growX();
         }
@@ -421,6 +431,37 @@ public final class ComponentGallery extends Table implements Disposable {
         footer.add(new IconWidget(UiIcon.INFO, false)).size(14).padRight(7);
         footer.add(muted("Every preview is interactive. Use Tab to explore with your keyboard.", 11).wrap(true)).growX().minWidth(0).left();
         body.add(footer).growX().padBottom(5);
+    }
+
+    /** Adds a bounded portion of the catalog so the first page does not construct every card at once. */
+    private void appendComponentCards(int maximum) {
+        if (componentGrid == null || componentMatches == null || maximum <= 0) return;
+        int end = Math.min(componentMatches.size(), componentCardsShown + maximum);
+        for (; componentCardsShown < end; componentCardsShown++) {
+            Demo demo = componentMatches.get(componentCardsShown);
+            int column = componentCardsShown % componentColumns;
+            componentGrid.add(demoCard(demo)).growX().minWidth(0).uniformX().top().padBottom(20)
+                .padRight(componentColumns == 2 && column == 0 ? 10 : 0)
+                .padLeft(componentColumns == 2 && column == 1 ? 10 : 0);
+            if ((componentCardsShown + 1) % componentColumns == 0) componentGrid.row();
+        }
+        if (componentCardsShown == componentMatches.size() && componentCardsShown % componentColumns != 0)
+            componentGrid.add().growX().minWidth(0).uniformX();
+        if (currentScroll != null) currentScroll.invalidateHierarchy();
+        invalidateHierarchy();
+        ui.requestRendering();
+    }
+
+    private boolean appendComponentCardsNearViewportEnd() {
+        if (!firstPageDrawComplete || componentGrid == null || componentMatches == null || componentCardsShown >= componentMatches.size()
+            || currentScroll == null || !("Components".equals(selectedPage) || "Overview".equals(selectedPage))) return false;
+        currentScroll.validate();
+        float remaining = currentScroll.getMaxY() - currentScroll.getVisualScrollY();
+        float threshold = Math.max(120, currentScroll.getHeight() * .75f);
+        if (remaining > threshold) return false;
+        appendComponentCards(COMPONENT_CARD_BATCH_SIZE);
+        lazyScanRequested = true;
+        return true;
     }
 
     private List<Demo> componentDemos() {
@@ -2359,7 +2400,7 @@ public final class ComponentGallery extends Table implements Disposable {
             }
         };
         bar.pad(0, phone() ? 16 : 24, 0, phone() ? 16 : 24); bar.add(new StatusDot()).size(6).padRight(7); bar.add(muted("All systems ready", 10)); bar.add().growX();
-        bar.add(muted(phone() ? "GdxUI 1.3.0" : "libGDX 1.14    /    GdxUI 1.3.0", 10)); return bar;
+        bar.add(muted(phone() ? "GdxUI 1.4.0" : "libGDX 1.14    /    GdxUI 1.4.0", 10)); return bar;
     }
     private UiLabel muted(String text, float size) { return new UiLabel(ui, text, size).color(ui.theme().muted); }
     private boolean phone() { return ui.stage().getWidth() > 0 && ui.stage().getWidth() < 640; }
@@ -2370,6 +2411,10 @@ public final class ComponentGallery extends Table implements Disposable {
         else if (singleColumn != nextSingle) { singleColumn = nextSingle; rebuildPage(); }
         super.act(delta);
         createVisiblePreviews();
+    }
+    @Override public void draw(Batch batch, float parentAlpha) {
+        super.draw(batch, parentAlpha);
+        firstPageDrawComplete = true;
     }
     public String getSelectedPage() { return selectedPage; }
     public UiCodeEditor getCodeEditor() { return editor; }
@@ -2383,6 +2428,7 @@ public final class ComponentGallery extends Table implements Disposable {
         if (getStage() == null || currentScroll == null || activePreviews.isEmpty()) return;
         for (Actor ancestor = this; ancestor != null; ancestor = ancestor.getParent()) if (!ancestor.isVisible()) return;
         validate(); currentScroll.validate();
+        if (appendComponentCardsNearViewportEnd()) return;
         float scrollX = currentScroll.getVisualScrollX(), scrollY = currentScroll.getVisualScrollY();
         float width = currentScroll.getWidth(), height = currentScroll.getHeight(), contentHeight = currentBody.getHeight();
         if (!lazyScanRequested && scrollX == lazyScrollX && scrollY == lazyScrollY && width == lazyWidth && height == lazyHeight && contentHeight == lazyContentHeight) return;
@@ -2456,23 +2502,29 @@ public final class ComponentGallery extends Table implements Disposable {
         private String fitted;
         private float fittedWidth = Float.NaN;
         private long fittedGeneration = Long.MIN_VALUE;
+        private boolean fittedMonoReady;
         CodeStrip(String code) { super(ComponentGallery.this.ui); this.code = code; boundaries = UiTextBoundary.boundaries(code); onClick(() -> { Gdx.app.getClipboard().setContents(code); ui.overlays().toast("Code copied to clipboard"); }); }
         private String fittedCode() {
             float width = Math.max(0, getWidth() - 65);
             long generation = ui.fonts().textGeneration(code);
-            if (fitted != null && fittedWidth == width && fittedGeneration == generation) return fitted;
-            codeFitBuildCount++; fittedWidth = width; fittedGeneration = generation;
-            if (ui.fonts().monoWidth(null, code, 10) <= width) return fitted = code;
+            boolean monoReady = ui.fonts().isMonoFontReady();
+            if (!monoReady) ui.fonts().requestMonoFont();
+            if (fitted != null && fittedWidth == width && fittedGeneration == generation && fittedMonoReady == monoReady) return fitted;
+            codeFitBuildCount++; fittedWidth = width; fittedGeneration = generation; fittedMonoReady = monoReady;
+            if (codeWidth(code, monoReady) <= width) return fitted = code;
             String suffix = "...";
-            if (ui.fonts().monoWidth(null, suffix, 10) > width) return fitted = "";
+            if (codeWidth(suffix, monoReady) > width) return fitted = "";
             int low = 0, high = boundaries.length - 1;
             while (low < high) {
                 int middle = (low + high + 1) >>> 1;
                 String candidate = code.substring(0, boundaries[middle]) + suffix;
-                if (ui.fonts().monoWidth(null, candidate, 10) <= width) low = middle;
+                if (codeWidth(candidate, monoReady) <= width) low = middle;
                 else high = middle - 1;
             }
             return fitted = code.substring(0, boundaries[low]) + suffix;
+        }
+        private float codeWidth(String value, boolean monoReady) {
+            return monoReady ? ui.fonts().monoWidth(null, value, 10) : ui.fonts().width(null, value, 10);
         }
         @Override public void draw(Batch batch, float parentAlpha) {
             float alpha = parentAlpha * getColor().a;
@@ -2480,7 +2532,8 @@ public final class ComponentGallery extends Table implements Disposable {
             ui.renderer().rect(batch, getX() + 1, getY() + 15, getWidth() - 2, getHeight() - 15, ui.theme().surfaceAlt, alpha);
             ui.renderer().line(batch, getX(), getY() + getHeight(), getX() + getWidth(), getY() + getHeight(), 1, ui.theme().border, alpha * .7f);
             String visible = fittedCode();
-            ui.fonts().drawMono(batch, visible, getX() + 19, getY() + 24, 10, ui.theme().muted, alpha);
+            if (ui.fonts().isMonoFontReady()) ui.fonts().drawMono(batch, visible, getX() + 19, getY() + 24, 10, ui.theme().muted, alpha);
+            else ui.fonts().draw(batch, visible, getX() + 19, getY() + 24, 10, ui.theme().muted, alpha);
             ui.renderer().icon(batch, UiIcon.COPY, getX() + getWidth() - 32, getY() + 13, 13, isHovered() ? ui.theme().accent : ui.theme().subtle, alpha);
             drawFocus(batch, alpha, 8);
         }

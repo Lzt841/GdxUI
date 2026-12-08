@@ -129,10 +129,20 @@ public final class UiNativeResizeBorder extends Actor implements UiCursorTarget 
     }
 
     static int edgesAt(float x, float y, float width, float height, float inset) {
-        if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height) return 0;
-        int edges = x < inset ? UiNativeWindowAdapter.RESIZE_LEFT
+        if (!Float.isFinite(inset) || inset <= 0 || width <= 0 || height <= 0
+            || x < 0 || y < 0 || x >= width || y >= height) return 0;
+        int edges;
+        // A touch-sized inset can be wider than half of a compact window. In
+        // that case the left/right (or bottom/top) bands overlap; choose the
+        // nearest edge instead of returning both bits, which native adapters
+        // correctly reject as an invalid resize direction.
+        if (inset * 2 >= width) edges = x < width * .5f
+            ? UiNativeWindowAdapter.RESIZE_LEFT : UiNativeWindowAdapter.RESIZE_RIGHT;
+        else edges = x < inset ? UiNativeWindowAdapter.RESIZE_LEFT
             : x >= width - inset ? UiNativeWindowAdapter.RESIZE_RIGHT : 0;
-        edges |= y < inset ? UiNativeWindowAdapter.RESIZE_BOTTOM
+        if (inset * 2 >= height) edges |= y < height * .5f
+            ? UiNativeWindowAdapter.RESIZE_BOTTOM : UiNativeWindowAdapter.RESIZE_TOP;
+        else edges |= y < inset ? UiNativeWindowAdapter.RESIZE_BOTTOM
             : y >= height - inset ? UiNativeWindowAdapter.RESIZE_TOP : 0;
         return edges;
     }

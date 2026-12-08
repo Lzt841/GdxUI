@@ -46,6 +46,13 @@ class UiNativeResizeBorderTest {
         assertEquals(RESIZE_RIGHT, UiNativeResizeBorder.edgesAt(472, 180, 480, 320, 8));
     }
 
+    @Test void oversizedTouchInsetsStillChooseOneValidEdgePerAxis() {
+        assertEquals(RESIZE_LEFT | RESIZE_BOTTOM, UiNativeResizeBorder.edgesAt(1, 1, 10, 10, 8));
+        assertEquals(RESIZE_RIGHT | RESIZE_TOP, UiNativeResizeBorder.edgesAt(9, 9, 10, 10, 8));
+        assertEquals(RESIZE_LEFT | RESIZE_TOP, UiNativeResizeBorder.edgesAt(1, 9, 10, 10, 8));
+        assertEquals(RESIZE_RIGHT | RESIZE_BOTTOM, UiNativeResizeBorder.edgesAt(9, 1, 10, 10, 8));
+    }
+
     @Test void cursorsMatchVisualCornerOrientation() {
         assertEquals(Cursor.SystemCursor.HorizontalResize, UiNativeResizeBorder.cursorFor(RESIZE_LEFT));
         assertEquals(Cursor.SystemCursor.HorizontalResize, UiNativeResizeBorder.cursorFor(RESIZE_RIGHT));

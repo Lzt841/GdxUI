@@ -44,7 +44,7 @@ public final class DesktopConsumer {
         UiTransfer transfer = new UiTransfer(ui).items(new UiTransfer.Item("core", "Core")).targetKeys("core");
         return new Actor[]{
             new UiForm(ui).addItem(new UiFormItem(ui, "Name", new UiTextField(ui)).required(true)),
-            new UiRangeSlider(ui, 0, 100, 1, 20, 80), new UiDropdown(ui, "Actions"), new UiDescriptions(ui).put("Version", "1.3.0"),
+            new UiRangeSlider(ui, 0, 100, 1, 20, 80), new UiDropdown(ui, "Actions"), new UiDescriptions(ui).put("Version", "1.4.0"),
             new UiStatistic(ui, "Count", "12"), new UiResult(ui, UiResult.Status.SUCCESS, "Ready", "Published"),
             select, transfer, new UiFlexLayout(ui).add(new UiButton(ui, "Grow"), 1),
             new UiStackLayout(ui).add(new UiButton(ui, "Overlay"), Align.topRight),
