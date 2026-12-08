@@ -23,6 +23,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class UiFontsTest {
+    @Test void providerReferenceSizePreservesDetailOnlyForDenseDisplays() {
+        assertEquals(32f, UiFonts.providerReferenceSize(0f));
+        assertEquals(32f, UiFonts.providerReferenceSize(1f));
+        assertEquals(48f, UiFonts.providerReferenceSize(1.5f));
+        assertEquals(64f, UiFonts.providerReferenceSize(2f));
+        assertEquals(64f, UiFonts.providerReferenceSize(4f));
+        assertEquals(32f, UiFonts.providerReferenceSize(Float.NaN));
+        assertEquals(32f, UiFonts.providerReferenceSize(Float.POSITIVE_INFINITY));
+    }
+
     @Test void cachedLookupUsesTheActualBitmapFontPageSize() {
         BitmapFont.BitmapFontData data = new BitmapFont.BitmapFontData();
         int[] codePoints = { '?', 0x100, 0x1FF, 0x200, 0x201, 0x4E2D, 0x6587, 0xFFFD };

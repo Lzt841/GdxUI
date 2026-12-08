@@ -101,10 +101,13 @@ public final class UiFonts implements Disposable {
     public UiFonts(UiFontProvider provider) {
         this.provider = provider;
         if (provider != null) {
-            // Keep dynamic glyphs close to the bundled 32px atlas resolution.
-            // A 64px source was being minified too aggressively at common UI
-            // sizes, where linear-only sampling exposed stair-stepped edges.
-            referenceSize = 32f;
+            // Keep dynamic glyphs close to the bundled 32px atlas resolution on
+            // ordinary displays, but retain more source detail on high-density
+            // surfaces. Stage pixel density is applied by the platform host
+            // after the context is created, so density must be sampled here.
+            // Cap the value so dense devices do not turn every starter page
+            // into a disproportionately large texture upload.
+            referenceSize = providerReferenceSize();
             regular = createProvided(provider, UiFontProvider.Face.REGULAR);
             medium = null;
             mono = null;
@@ -130,6 +133,21 @@ public final class UiFonts implements Disposable {
         lazyLatinFaces = true;
         setFallbackMetrics(regular);
         loadPageIndex("gdxui/fonts/noto-sc-index.txt");
+    }
+
+    /** Dynamic-font raster size for the current graphics density. */
+    static float providerReferenceSize() {
+        float density = 1f;
+        if (Gdx.graphics != null) {
+            try { density = Gdx.graphics.getDensity(); }
+            catch (RuntimeException ignored) { density = 1f; }
+        }
+        return providerReferenceSize(density);
+    }
+
+    static float providerReferenceSize(float density) {
+        if (Float.isNaN(density) || Float.isInfinite(density) || density < 1f) density = 1f;
+        return Math.min(64f, Math.max(32f, Math.round(32f * density)));
     }
 
     /** Supply application-specific fonts; incremental CJK loading is available on the default constructor. */

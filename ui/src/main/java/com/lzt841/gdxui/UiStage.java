@@ -39,6 +39,11 @@ public class UiStage extends Stage {
     private float uiScale = 1f;
     private float pixelDensity = 1f;
     private WidgetGroup safeContent;
+    // Safe-area geometry changes only when the viewport, scale or platform
+    // insets change. Keeping this dirty bit avoids doing graphics/insets
+    // queries and coordinate conversion on every Stage.act() for an otherwise
+    // idle stage.
+    private boolean contentBoundsDirty = true;
     private boolean adjustingForKeyboard;
     private Actor unavailableKeyboardFocus;
     private BooleanSupplier backAction;
@@ -52,6 +57,7 @@ public class UiStage extends Stage {
             safeContent.setTouchable(Touchable.childrenOnly);
             addActor(safeContent);
             safeContent.toBack();
+            contentBoundsDirty = true;
             updateContentBounds();
         }
         return safeContent;
@@ -81,12 +87,26 @@ public class UiStage extends Stage {
 
     private void updateContentBounds() {
         if (safeContent == null) return;
+        if (!contentBoundsDirty) return;
         Rectangle bounds = getSafeBounds(contentBounds);
+        // Insets are refreshed from act() on every frame. Avoid touching the
+        // safe-area actor (and, in turn, revalidating its layout tree) when the
+        // computed rectangle has not changed. This is particularly important
+        // for non-continuous rendering and for desktop resize loops where the
+        // stage can receive many idle act() calls between actual insets
+        // changes.
+        if (safeContent.getX() == bounds.x && safeContent.getY() == bounds.y
+            && safeContent.getWidth() == bounds.width && safeContent.getHeight() == bounds.height) {
+            contentBoundsDirty = false;
+            return;
+        }
         safeContent.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
         safeContent.validate();
+        contentBoundsDirty = false;
     }
 
     void windowInsetsChanged() {
+        contentBoundsDirty = true;
         updateContentBounds();
         ui.overlays().resize();
         ensureFocusedControlVisible(ui.keyboardHeight());
@@ -211,6 +231,7 @@ public class UiStage extends Stage {
             // and its dimming mask. Reposition every live overlay against the
             // newly scaled viewport immediately, not on the next OS resize.
             if (ui.overlays() != null) ui.overlays().resize();
+            contentBoundsDirty = true;
             updateContentBounds();
         }
         ui.requestRendering();
