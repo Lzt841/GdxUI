@@ -5,7 +5,7 @@ plugins {
   id 'com.android.library' version '8.9.3' apply false
 }
 
-ext.releaseVersion = providers.gradleProperty('releaseVersion').getOrElse('v1.4.0')
+ext.releaseVersion = providers.gradleProperty('releaseVersion').getOrElse('v1.4.1')
 ext.releaseGroup = providers.gradleProperty('releaseGroup').getOrElse('com.github.Lzt841.GdxUI')
 def publishedLibraries = ['ui', 'ui-editor', 'ui-freetype', 'ui-lwjgl3', 'ui-markdown-commonmark',
   'ui-svg-batik', 'ui-ios', 'ui-android', 'ui-svg-android']

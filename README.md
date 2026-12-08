@@ -2,7 +2,7 @@
 
 A self-drawn application UI toolkit for libGDX. GdxUI uses Scene2D for input routing, layout, scrolling and accessibility naming, while drawing its own controls, themes, surfaces, icons and keyboard feedback. It does not use libGDX's default widget styles or require Skin JSON files.
 
-The runnable project is an interactive, responsive showcase. Nine reusable modules cover the core toolkit, code editor, incremental fonts, desktop and mobile platform integration, CommonMark/GFM parsing and SVG rendering. Library sources target Java 8; the release build uses JDK 17. See [CHANGELOG.md](CHANGELOG.md) for version 1.4.0 and [RELEASING.md](docs/RELEASING.md) for the publication process.
+The runnable project is an interactive, responsive showcase. Nine reusable modules cover the core toolkit, code editor, incremental fonts, desktop and mobile platform integration, CommonMark/GFM parsing and SVG rendering. Library sources target Java 8; the release build uses JDK 17. See [CHANGELOG.md](CHANGELOG.md) for version 1.4.1 and [RELEASING.md](docs/RELEASING.md) for the publication process.
 
 ## Run the showcase
 
@@ -29,29 +29,29 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.Lzt841.GdxUI:ui:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui:v1.4.1'
     // Optional: themed, keyboard-ready host for gdx-code-editor.
-    implementation 'com.github.Lzt841.GdxUI:ui-editor:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-editor:v1.4.1'
     // Optional: self-rendered title bar controls for an undecorated LWJGL3 window.
-    implementation 'com.github.Lzt841.GdxUI:ui-lwjgl3:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-lwjgl3:v1.4.1'
 }
 ```
 
 When repositories are managed centrally, put the repository declarations in `dependencyResolutionManagement.repositories` in `settings.gradle`. The version includes the Git tag's `v` prefix. Select the modules required by each platform; adding every platform adapter to a shared module mixes incompatible platform dependencies.
 
-Keep the `metadataSources` block: JitPack currently rewrites the source/Javadoc file names in generated Gradle module metadata. Reading the Maven POM avoids those incorrect documentation URLs. The main JAR/AAR files, source JARs and Javadoc JARs are published and verified separately. See [the release notes](https://github.com/Lzt841/GdxUI/releases/tag/v1.4.0) for the remote verification results.
+Keep the `metadataSources` block: JitPack currently rewrites the source/Javadoc file names in generated Gradle module metadata. Reading the Maven POM avoids those incorrect documentation URLs. The main JAR/AAR files, source JARs and Javadoc JARs are published and verified separately. See [the release notes](https://github.com/Lzt841/GdxUI/releases/tag/v1.4.1) for the remote verification results.
 
 | Artifact | Packaging | Purpose |
 | --- | --- | --- |
-| `com.github.Lzt841.GdxUI:ui:v1.4.0` | JAR | Core controls, themes, layout, charts, canvas, graph and text input contracts. |
-| `com.github.Lzt841.GdxUI:ui-editor:v1.4.0` | JAR | Optional gdx-code-editor adapter. |
-| `com.github.Lzt841.GdxUI:ui-freetype:v1.4.0` | JAR | Incremental glyph generation; add the target platform's FreeType natives. |
-| `com.github.Lzt841.GdxUI:ui-lwjgl3:v1.4.0` | JAR | LWJGL3 native windows, custom window chrome and Windows caret bridge. |
-| `com.github.Lzt841.GdxUI:ui-markdown-commonmark:v1.4.0` | JAR | CommonMark parser with GFM tables, strikethrough and task lists. |
-| `com.github.Lzt841.GdxUI:ui-svg-batik:v1.4.0` | JAR | Desktop Batik SVG backend. |
-| `com.github.Lzt841.GdxUI:ui-android:v1.4.0` | AAR | Android input composition, keyboard and window insets integration; API 21+. |
-| `com.github.Lzt841.GdxUI:ui-svg-android:v1.4.0` | AAR | Android static SVG backend; API 21+. |
-| `com.github.Lzt841.GdxUI:ui-ios:v1.4.0` | JAR | RoboVM/UIKit input composition, keyboard and safe area integration. |
+| `com.github.Lzt841.GdxUI:ui:v1.4.1` | JAR | Core controls, themes, layout, charts, canvas, graph and text input contracts. |
+| `com.github.Lzt841.GdxUI:ui-editor:v1.4.1` | JAR | Optional gdx-code-editor adapter. |
+| `com.github.Lzt841.GdxUI:ui-freetype:v1.4.1` | JAR | Incremental glyph generation; add the target platform's FreeType natives. |
+| `com.github.Lzt841.GdxUI:ui-lwjgl3:v1.4.1` | JAR | LWJGL3 native windows, custom window chrome and Windows caret bridge. |
+| `com.github.Lzt841.GdxUI:ui-markdown-commonmark:v1.4.1` | JAR | CommonMark parser with GFM tables, strikethrough and task lists. |
+| `com.github.Lzt841.GdxUI:ui-svg-batik:v1.4.1` | JAR | Desktop Batik SVG backend. |
+| `com.github.Lzt841.GdxUI:ui-android:v1.4.1` | AAR | Android input composition, keyboard and window insets integration; API 21+. |
+| `com.github.Lzt841.GdxUI:ui-svg-android:v1.4.1` | AAR | Android static SVG backend; API 21+. |
+| `com.github.Lzt841.GdxUI:ui-ios:v1.4.1` | JAR | RoboVM/UIKit input composition, keyboard and safe area integration. |
 
 Every adapter depends transitively on `ui`. `ui-editor` also exports the upstream `com.github.Lzt841:gdx-code-editor:v1.5.2` dependency. Core `ui` has only libGDX core as a runtime library dependency. All published library modules include sources and Javadoc artifacts. The showcase modules `core`, `lwjgl3`, `android`, `ios` and `html` are applications and are not library artifacts.
 
@@ -64,23 +64,23 @@ Add FreeType and native libraries to the platform launcher rather than a platfor
 ```gradle
 // LWJGL3 launcher build.gradle, alongside your existing libGDX backend setup.
 dependencies {
-    implementation 'com.github.Lzt841.GdxUI:ui-freetype:v1.4.0'
-    implementation 'com.github.Lzt841.GdxUI:ui-lwjgl3:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-freetype:v1.4.1'
+    implementation 'com.github.Lzt841.GdxUI:ui-lwjgl3:v1.4.1'
     runtimeOnly 'com.badlogicgames.gdx:gdx-platform:1.14.0:natives-desktop'
     runtimeOnly 'com.badlogicgames.gdx:gdx-freetype-platform:1.14.0:natives-desktop'
 }
 ```
 
-Call `com.lzt841.gdxui.freetype.UiFreeType.installDefault()` before constructing any `UiContext`. The desktop SVG backend is optional: add `com.github.Lzt841.GdxUI:ui-svg-batik:v1.4.0` to a desktop launcher when needed. The Markdown module can be used on desktop and Android; install `CommonMarkBackend.installDefault()` before creating Markdown controls.
+Call `com.lzt841.gdxui.freetype.UiFreeType.installDefault()` before constructing any `UiContext`. The desktop SVG backend is optional: add `com.github.Lzt841.GdxUI:ui-svg-batik:v1.4.1` to a desktop launcher when needed. The Markdown module can be used on desktop and Android; install `CommonMarkBackend.installDefault()` before creating Markdown controls.
 
 ```gradle
 // Android launcher build.gradle, alongside your existing libGDX native-copy setup.
 dependencies {
-    implementation 'com.github.Lzt841.GdxUI:ui-android:v1.4.0'
-    implementation 'com.github.Lzt841.GdxUI:ui-freetype:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-android:v1.4.1'
+    implementation 'com.github.Lzt841.GdxUI:ui-freetype:v1.4.1'
     // Optional:
-    implementation 'com.github.Lzt841.GdxUI:ui-svg-android:v1.4.0'
-    implementation 'com.github.Lzt841.GdxUI:ui-markdown-commonmark:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-svg-android:v1.4.1'
+    implementation 'com.github.Lzt841.GdxUI:ui-markdown-commonmark:v1.4.1'
     // Add each ABI that your application ships to its existing natives configuration.
     natives 'com.badlogicgames.gdx:gdx-platform:1.14.0:natives-arm64-v8a'
     natives 'com.badlogicgames.gdx:gdx-freetype-platform:1.14.0:natives-arm64-v8a'
@@ -92,8 +92,8 @@ The `natives` configuration above is supplied by the application's libGDX Androi
 ```gradle
 // RoboVM iOS launcher build.gradle, alongside your existing RoboVM plugin setup.
 dependencies {
-    implementation 'com.github.Lzt841.GdxUI:ui-ios:v1.4.0'
-    implementation 'com.github.Lzt841.GdxUI:ui-freetype:v1.4.0'
+    implementation 'com.github.Lzt841.GdxUI:ui-ios:v1.4.1'
+    implementation 'com.github.Lzt841.GdxUI:ui-freetype:v1.4.1'
     implementation 'com.badlogicgames.gdx:gdx-platform:1.14.0:natives-ios'
     implementation 'com.badlogicgames.gdx:gdx-freetype-platform:1.14.0:natives-ios'
 }
@@ -144,11 +144,11 @@ See [COMPONENT_COVERAGE.md](docs/COMPONENT_COVERAGE.md) for a category-by-catego
 
 Version 1.1.0 adds `UiForm`, `UiFormItem`, `UiRangeSlider`, `UiDropdown`, `UiDescriptions`, `UiStatistic`, `UiResult`, `UiTreeSelect` and `UiTransfer`, plus `UiFlexLayout`, `UiStackLayout` and `UiAspectRatio`. These twelve additions share the existing theme, typography and input system. See [BUSINESS_COMPONENTS.md](docs/BUSINESS_COMPONENTS.md), [TREE_SELECT.md](docs/TREE_SELECT.md), [TRANSFER.md](docs/TRANSFER.md) and [LAYOUT_COMPONENTS.md](docs/LAYOUT_COMPONENTS.md) for APIs and boundaries.
 
-Version 1.2.0 added thirty APIs: sixteen widgets and fourteen layouts. They remain included in the `v1.4.0` core library and interactive gallery. The sixth batch adds [UiCalendar](docs/CALENDAR.md), [UiDateRangePicker](docs/DATE_RANGE_PICKER.md), [UiDockLayout](docs/DOCK_LAYOUT.md) and [UiScaleBox](docs/SCALE_BOX.md). The calendar retains 42 standard date buttons; the date-only range picker previews endpoints and requires explicit confirmation. Standard buttons expose font size and content padding while preserving their existing defaults. Scale boxes are intended for design canvases and previews; use native responsive layouts for ordinary text pages to preserve font clarity. See [COMPONENT_EXPANSION.md](docs/COMPONENT_EXPANSION.md) for the full inventory and API guides, and [the 1.2 release verification](docs/RELEASE_1_2.md) for the prior release evidence.
+Version 1.2.0 added thirty APIs: sixteen widgets and fourteen layouts. They remain included in the `v1.4.1` core library and interactive gallery. The sixth batch adds [UiCalendar](docs/CALENDAR.md), [UiDateRangePicker](docs/DATE_RANGE_PICKER.md), [UiDockLayout](docs/DOCK_LAYOUT.md) and [UiScaleBox](docs/SCALE_BOX.md). The calendar retains 42 standard date buttons; the date-only range picker previews endpoints and requires explicit confirmation. Standard buttons expose font size and content padding while preserving their existing defaults. Scale boxes are intended for design canvases and previews; use native responsive layouts for ordinary text pages to preserve font clarity. See [COMPONENT_EXPANSION.md](docs/COMPONENT_EXPANSION.md) for the full inventory and API guides, and [the 1.2 release verification](docs/RELEASE_1_2.md) for the prior release evidence.
 
 Version 1.3.0 adds platform back navigation. `UiStage.back()` handles the top visible menu, dialog or picker popup, retires a native editor, then invokes the application callback. `UiAndroidBackHandler` connects Android hardware and predictive back to that same route on the render thread, with an Activity fallback for an unhandled action. See [MOBILE_INPUT.md](docs/MOBILE_INPUT.md) and [the 1.3 release verification](docs/RELEASE_1_3.md) for startup/text fixes, CI and remote dependency checks, and platform limits.
 
-Version 1.4.0 reduces first-use Mono font work, builds the component gallery in bounded viewport batches, reuses continuous monospace measurement for text-area wrapping, and hardens compact-window resize and split-pane input boundaries. See the [round ten](docs/PERFORMANCE_OPTIMIZATION_ROUND10_2026_12_08.md) and [round eleven](docs/PERFORMANCE_OPTIMIZATION_ROUND11_2026_12_08.md) performance records.
+Version 1.4.0 reduces first-use Mono font work, reuses continuous monospace measurement for text-area wrapping, and hardens compact-window resize and split-pane input boundaries. See the [round ten](docs/PERFORMANCE_OPTIMIZATION_ROUND10_2026_12_08.md) and [round eleven](docs/PERFORMANCE_OPTIMIZATION_ROUND11_2026_12_08.md) performance records. Version 1.4.1 fixes retained gallery actions and direct bottom scrolling using lightweight catalog slots, and preserves the Maven directory hierarchy in downloadable library ZIPs. See the [1.4.1 verification record](docs/RELEASE_1_4_1.md) for checks and remaining platform limits.
 
 The same release creates medium/monospace faces on first use and defers UI-owned Emoji atlas uploads through `UiContext.updateFonts()`. Custom render loops must call that method before Stage act/draw; `UiApplication` already does so. The first Emoji frame uses a lightweight placeholder and keeps the same layout width. A shared worker reads the index and decodes one pending image per renderer, while the render thread uploads ready textures within the CJK/Emoji page budget. Non-continuous rendering wakes when results are ready; disposal releases unfinished CPU resources without waiting. libGDX's GWT executor emulation remains synchronous. GL upload/wait stalls and device validation remain open; see [the latest startup measurements](docs/PERFORMANCE_OPTIMIZATION_ROUND7_2026_12_08.md).
 
@@ -222,7 +222,7 @@ For a complete library publication without configuring the showcase applications
 
 ```powershell
 .\gradlew.bat publishToMavenLocal -PlibraryOnly=true `
-  '-Pgroup=com.github.Lzt841.GdxUI' '-Pversion=v1.4.0' --max-workers=1
+  '-Pgroup=com.github.Lzt841.GdxUI' '-Pversion=v1.4.1' --max-workers=1
 ```
 
 This builds all nine libraries, including the two release AARs and the RoboVM Java adapter. JitPack runs the checked-in release configuration for the Git tag. Publication and dependency resolution must succeed before a release is considered available; see [RELEASING.md](docs/RELEASING.md).

@@ -64,10 +64,7 @@ public final class ComponentGallery extends Table implements Disposable {
     private final UiContext ui;
     private final Table page = new Table();
     private Table currentBody;
-    private Table componentGrid;
-    private List<Demo> componentMatches;
-    private int componentCardsShown, componentColumns;
-    private boolean firstPageDrawComplete;
+    private final List<DemoCardSlot> componentSlots = new ArrayList<DemoCardSlot>();
     private Table spacingPreview;
     private UiTextField search;
     private UiSelect pageSelectorControl;
@@ -86,6 +83,7 @@ public final class ComponentGallery extends Table implements Disposable {
     private UiScrollPane currentScroll;
     private final Vector2 previewPosition = new Vector2();
     private float lazyScrollX = Float.NaN, lazyScrollY = Float.NaN, lazyWidth = Float.NaN, lazyHeight = Float.NaN, lazyContentHeight = Float.NaN;
+    private float lazyMaxY = Float.NaN;
     private boolean lazyScanRequested = true;
     private long previewBuildCount, codeFitBuildCount, ratingFormatCount;
     private static final int COMPONENT_CARD_BATCH_SIZE = 4;
@@ -221,7 +219,7 @@ public final class ComponentGallery extends Table implements Disposable {
         versionTitle.add(new UiLabel(ui, "Built for real apps", 12).medium()).growX().left();
         version.add(versionTitle).growX(); version.row();
         version.add(muted("Small details. Better experiences.", 10)).left().padTop(7); version.row();
-        version.add(new UiBadge(ui, "v1.4.0", UiBadge.Tone.ACCENT)).left().padTop(12);
+        version.add(new UiBadge(ui, "v1.4.1", UiBadge.Tone.ACCENT)).left().padTop(12);
         rail.add(version).growX().padBottom(17); rail.row();
         Table profile = new Table();
         profile.add(new Avatar()).size(30).padRight(10);
@@ -354,8 +352,8 @@ public final class ComponentGallery extends Table implements Disposable {
     private void rebuildPage() {
         page.clearChildren();
         activePreviews.clear(); currentScroll = null; lazyScanRequested = true;
-        componentGrid = null; componentMatches = null; componentCardsShown = 0; componentColumns = 0;
-        firstPageDrawComplete = false;
+        lazyMaxY = Float.NaN;
+        componentSlots.clear();
         if (ui.stage().getKeyboardFocus() != search) ui.stage().setKeyboardFocus(null);
         Table body = new Table(); body.top().left().pad(ui.metrics().margin(compact ? 25 : 32));
         currentBody = body;
@@ -412,13 +410,20 @@ public final class ComponentGallery extends Table implements Disposable {
             if (!matches(demo, normalizedQuery)) continue;
             matches.add(demo);
         }
-        componentMatches = matches;
-        componentGrid = grid;
-        componentColumns = columns;
-        // Build only the first visible row before the first frame. Remaining
-        // cards retain their measured placeholder height and are appended once
-        // the page has drawn or the user approaches the viewport end.
-        appendComponentCards(columns);
+        // Reserve the complete scroll range without building every card's text
+        // and controls. Existing cards stay at their actual catalog positions,
+        // so their actions keep running and findActor can still discover them.
+        for (int index = 0; index < matches.size(); index++) {
+            DemoCardSlot slot = new DemoCardSlot(matches.get(index));
+            componentSlots.add(slot);
+            if (index < columns || slot.demo.card != null) slot.ensureCreated();
+            int column = index % columns;
+            grid.add(slot).growX().minWidth(0).uniformX().top().padBottom(20)
+                .padRight(columns == 2 && column == 0 ? 10 : 0)
+                .padLeft(columns == 2 && column == 1 ? 10 : 0);
+            if ((index + 1) % columns == 0) grid.row();
+        }
+        if (matches.size() % columns != 0) grid.add().growX().minWidth(0).uniformX();
         // Keep a directly searched sample available to keyboard navigation and
         // programmatic inspection immediately, even when it is the only result.
         if (matches.size() == 1) matches.get(0).preview.ensureCreated();
@@ -431,37 +436,6 @@ public final class ComponentGallery extends Table implements Disposable {
         footer.add(new IconWidget(UiIcon.INFO, false)).size(14).padRight(7);
         footer.add(muted("Every preview is interactive. Use Tab to explore with your keyboard.", 11).wrap(true)).growX().minWidth(0).left();
         body.add(footer).growX().padBottom(5);
-    }
-
-    /** Adds a bounded portion of the catalog so the first page does not construct every card at once. */
-    private void appendComponentCards(int maximum) {
-        if (componentGrid == null || componentMatches == null || maximum <= 0) return;
-        int end = Math.min(componentMatches.size(), componentCardsShown + maximum);
-        for (; componentCardsShown < end; componentCardsShown++) {
-            Demo demo = componentMatches.get(componentCardsShown);
-            int column = componentCardsShown % componentColumns;
-            componentGrid.add(demoCard(demo)).growX().minWidth(0).uniformX().top().padBottom(20)
-                .padRight(componentColumns == 2 && column == 0 ? 10 : 0)
-                .padLeft(componentColumns == 2 && column == 1 ? 10 : 0);
-            if ((componentCardsShown + 1) % componentColumns == 0) componentGrid.row();
-        }
-        if (componentCardsShown == componentMatches.size() && componentCardsShown % componentColumns != 0)
-            componentGrid.add().growX().minWidth(0).uniformX();
-        if (currentScroll != null) currentScroll.invalidateHierarchy();
-        invalidateHierarchy();
-        ui.requestRendering();
-    }
-
-    private boolean appendComponentCardsNearViewportEnd() {
-        if (!firstPageDrawComplete || componentGrid == null || componentMatches == null || componentCardsShown >= componentMatches.size()
-            || currentScroll == null || !("Components".equals(selectedPage) || "Overview".equals(selectedPage))) return false;
-        currentScroll.validate();
-        float remaining = currentScroll.getMaxY() - currentScroll.getVisualScrollY();
-        float threshold = Math.max(120, currentScroll.getHeight() * .75f);
-        if (remaining > threshold) return false;
-        appendComponentCards(COMPONENT_CARD_BATCH_SIZE);
-        lazyScanRequested = true;
-        return true;
     }
 
     private List<Demo> componentDemos() {
@@ -646,6 +620,20 @@ public final class ComponentGallery extends Table implements Disposable {
         if ("Mobile & secure inputs".equals(demo.title)) description.localize("demo.input.mobileDescription");
         if (extendedKey != null) description.localize(extendedKey + ".description");
         card.add(description).growX().minWidth(0).left().pad(7, 20, 16, 20); card.row();
+        float previewHeight = previewHeight(demo);
+        boolean naturalHeight = naturalPreviewHeight(demo);
+        PreviewSlot preview = new PreviewSlot(demo, naturalHeight ? Math.max(previewHeight, 260) : previewHeight);
+        demo.preview = preview;
+        activePreviews.add(preview);
+        if (naturalHeight) card.add(preview).growX().minWidth(0).pad(0, 20, 15, 20);
+        else card.add(preview).height(previewHeight).growX().minWidth(0).pad(0, 20, 15, 20);
+        card.row();
+        card.add(new CodeStrip(demo.code)).height(39).growX();
+        demo.card = card;
+        return card;
+    }
+
+    private float previewHeight(Demo demo) {
         float previewHeight = phone() ? 204 : 132;
         if ("Empty state".equals(demo.title)) previewHeight = Math.max(previewHeight, 220 * ui.fonts().getScaleMultiplier());
         else if ("Alerts".equals(demo.title)) previewHeight = Math.max(previewHeight, 190 * ui.fonts().getScaleMultiplier());
@@ -656,7 +644,11 @@ public final class ComponentGallery extends Table implements Disposable {
         else if ("Multiline editor".equals(demo.title)) previewHeight = Math.max(previewHeight, 340 * ui.fonts().getScaleMultiplier());
         else if ("Tree navigation".equals(demo.title)) previewHeight = Math.max(previewHeight, 420 * ui.fonts().getScaleMultiplier());
         else if ("Carousel".equals(demo.title)) previewHeight = Math.max(280, 220 * ui.fonts().getScaleMultiplier());
-        boolean naturalHeight = "Responsive grid".equals(demo.title) || "Wrapping layout".equals(demo.title)
+        return previewHeight;
+    }
+
+    private static boolean naturalPreviewHeight(Demo demo) {
+        return "Responsive grid".equals(demo.title) || "Wrapping layout".equals(demo.title)
             || "Form validation".equals(demo.title) || "Range slider".equals(demo.title)
             || "Action dropdown".equals(demo.title) || "Descriptions".equals(demo.title)
             || "Statistic".equals(demo.title) || "Result".equals(demo.title)
@@ -675,15 +667,6 @@ public final class ComponentGallery extends Table implements Disposable {
             || "Multiple split panes".equals(demo.title) || "Weighted grid".equals(demo.title)
             || "Calendar".equals(demo.title) || "Date range picker".equals(demo.title)
             || "Dock layout".equals(demo.title) || "Scale box".equals(demo.title);
-        PreviewSlot preview = new PreviewSlot(demo, naturalHeight ? Math.max(previewHeight, 260) : previewHeight);
-        demo.preview = preview;
-        activePreviews.add(preview);
-        if (naturalHeight) card.add(preview).growX().minWidth(0).pad(0, 20, 15, 20);
-        else card.add(preview).height(previewHeight).growX().minWidth(0).pad(0, 20, 15, 20);
-        card.row();
-        card.add(new CodeStrip(demo.code)).height(39).growX();
-        demo.card = card;
-        return card;
     }
 
     private static void refreshRetainedCard(Actor actor) {
@@ -1616,7 +1599,7 @@ public final class ComponentGallery extends Table implements Disposable {
         Table demo = new Table();
         UiTimeline timeline = new UiTimeline(ui)
             .addEvent("10:42 AM", "Design review completed", "The team approved the updated workspace.", UiBadge.Tone.SUCCESS)
-            .addEvent("9:18 AM", "New version published", "Version 1.4.0 is ready to share.", UiBadge.Tone.ACCENT);
+            .addEvent("9:18 AM", "New version published", "Version 1.4.1 is ready to share.", UiBadge.Tone.ACCENT);
         demo.add(timeline).growX().minWidth(0);
         return demo;
     }
@@ -2400,7 +2383,7 @@ public final class ComponentGallery extends Table implements Disposable {
             }
         };
         bar.pad(0, phone() ? 16 : 24, 0, phone() ? 16 : 24); bar.add(new StatusDot()).size(6).padRight(7); bar.add(muted("All systems ready", 10)); bar.add().growX();
-        bar.add(muted(phone() ? "GdxUI 1.4.0" : "libGDX 1.14    /    GdxUI 1.4.0", 10)); return bar;
+        bar.add(muted(phone() ? "GdxUI 1.4.1" : "libGDX 1.14    /    GdxUI 1.4.1", 10)); return bar;
     }
     private UiLabel muted(String text, float size) { return new UiLabel(ui, text, size).color(ui.theme().muted); }
     private boolean phone() { return ui.stage().getWidth() > 0 && ui.stage().getWidth() < 640; }
@@ -2412,39 +2395,84 @@ public final class ComponentGallery extends Table implements Disposable {
         super.act(delta);
         createVisiblePreviews();
     }
-    @Override public void draw(Batch batch, float parentAlpha) {
-        super.draw(batch, parentAlpha);
-        firstPageDrawComplete = true;
-    }
     public String getSelectedPage() { return selectedPage; }
     public UiCodeEditor getCodeEditor() { return editor; }
     @Override public void dispose() {
         if (filePickerPreview != null) { filePickerPreview.close(); filePickerPreview = null; }
         if (editor != null) editor.dispose();
-        activePreviews.clear(); componentDemos = null;
+        activePreviews.clear(); componentSlots.clear(); componentDemos = null;
     }
 
     private void createVisiblePreviews() {
-        if (getStage() == null || currentScroll == null || activePreviews.isEmpty()) return;
+        if (getStage() == null || currentScroll == null) return;
         for (Actor ancestor = this; ancestor != null; ancestor = ancestor.getParent()) if (!ancestor.isVisible()) return;
         validate(); currentScroll.validate();
-        if (appendComponentCardsNearViewportEnd()) return;
+        float maxY = currentScroll.getMaxY();
+        // Font delivery and retained natural-height content can reflow between
+        // frames too. Follow the old bottom only while neither the requested
+        // nor visual position has moved away from it through user scrolling.
+        float previousBottom = Math.min(lazyMaxY, maxY);
+        if (lazyMaxY > 0 && lazyScrollY >= lazyMaxY - .5f
+            && currentScroll.getScrollY() >= previousBottom - .5f
+            && currentScroll.getVisualScrollY() >= previousBottom - .5f) {
+            currentScroll.setScrollY(maxY); currentScroll.updateVisualScroll();
+        }
         float scrollX = currentScroll.getVisualScrollX(), scrollY = currentScroll.getVisualScrollY();
         float width = currentScroll.getWidth(), height = currentScroll.getHeight(), contentHeight = currentBody.getHeight();
         if (!lazyScanRequested && scrollX == lazyScrollX && scrollY == lazyScrollY && width == lazyWidth && height == lazyHeight && contentHeight == lazyContentHeight) return;
         lazyScrollX = scrollX; lazyScrollY = scrollY; lazyWidth = width; lazyHeight = height; lazyContentHeight = contentHeight; lazyScanRequested = false;
+        boolean atBottom = maxY > 0 && scrollY >= maxY - .5f && currentScroll.getScrollY() >= maxY - .5f;
+        int cards = 0;
+        for (DemoCardSlot slot : componentSlots) {
+            if (slot.getChildren().size > 0 || !nearViewport(slot, width, height)) continue;
+            slot.ensureCreated();
+            lazyScanRequested = true;
+            if (++cards == COMPONENT_CARD_BATCH_SIZE) break;
+        }
+        if (cards > 0) {
+            currentScroll.validate();
+            if (atBottom) { currentScroll.setScrollY(currentScroll.getMaxY()); currentScroll.updateVisualScroll(); }
+        }
         int created = 0;
         // Only delay previews that have never been built. Existing previews keep
         // their normal Scene2D act/actions, including while scrolled off screen.
         for (PreviewSlot preview : activePreviews) {
             if (preview.content != null || preview.getStage() != getStage()) continue;
-            preview.localToAscendantCoordinates(currentScroll, previewPosition.set(0, 0));
-            if (previewPosition.y + preview.getHeight() < -48 || previewPosition.y > height + 48
-                || previewPosition.x + preview.getWidth() < -48 || previewPosition.x > width + 48) continue;
+            if (!nearViewport(preview, width, height)) continue;
             preview.ensureCreated();
             lazyScanRequested = true;
             if (++created == 2) break;
         }
+        if (created > 0 && atBottom) {
+            currentScroll.validate(); currentScroll.setScrollY(currentScroll.getMaxY()); currentScroll.updateVisualScroll();
+        }
+        lazyMaxY = currentScroll.getMaxY(); lazyScrollY = currentScroll.getVisualScrollY();
+    }
+
+    private boolean nearViewport(Actor actor, float width, float height) {
+        actor.localToAscendantCoordinates(currentScroll, previewPosition.set(0, 0));
+        return previewPosition.y + actor.getHeight() >= -48 && previewPosition.y <= height + 48
+            && previewPosition.x + actor.getWidth() >= -48 && previewPosition.x <= width + 48;
+    }
+
+    private final class DemoCardSlot extends Table {
+        final Demo demo;
+        DemoCardSlot(Demo demo) {
+            this.demo = demo;
+            setTouchable(Touchable.childrenOnly);
+        }
+        void ensureCreated() {
+            if (getChildren().size > 0) return;
+            add(demoCard(demo)).growX().minWidth(0);
+            invalidateHierarchy(); ui.requestRendering();
+        }
+        @Override public void layout() { super.layout(); lazyScanRequested = true; }
+        @Override public float getPrefHeight() {
+            if (getChildren().size > 0) return super.getPrefHeight();
+            float preview = previewHeight(demo);
+            return (naturalPreviewHeight(demo) ? Math.max(preview, 260) : preview) + 132 * ui.fonts().getScaleMultiplier();
+        }
+        @Override public float getPrefWidth() { return getChildren().size == 0 ? 0 : super.getPrefWidth(); }
     }
 
     private final class PreviewSlot extends Table {

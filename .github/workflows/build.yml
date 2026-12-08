@@ -39,6 +39,18 @@ jobs:
             -PreleaseVersion="$release_version" \
             -PpublicationRepository="$HOME/.m2/repository" \
             --console=plain --max-workers=2
+          python3 tools/verify-release-artifacts.py \
+            --version "$release_version" --commit "$GITHUB_SHA" \
+            --repository "$HOME/.m2/repository" \
+            --output build/release-ci/local-audit
+          pwsh -NoProfile -File tools/package-release.ps1 \
+            -Version "$release_version" -Repository "$HOME/.m2/repository" \
+            -OutputDirectory build/release-ci/package
+          archive_version="${release_version#v}"
+          python3 tools/verify-release-artifacts.py \
+            --version "$release_version" --commit "$GITHUB_SHA" \
+            --repository "build/release-ci/package/GdxUI-$archive_version-libraries.zip" \
+            --output build/release-ci/zip-audit
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -51,6 +63,15 @@ jobs:
           name: gdxui-libraries
           path: |
             ~/.m2/repository/com/github/Lzt841/GdxUI/
+      - name: Upload publication audit and verified Maven archive
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-publication-audit
+          path: |
+            build/release-ci/local-audit/artifact-audit.json
+            build/release-ci/zip-audit/artifact-audit.json
+            build/release-ci/package/
 
   desktop-gl:
     needs: libraries

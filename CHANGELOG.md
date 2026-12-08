@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1
+
+- Preserve the component gallery's complete scroll range with lightweight card slots while constructing card shells and previews only near the viewport. A direct jump to the bottom reaches the last component without building skipped virtual-list datasets.
+- Keep existing preview cards in their actual catalog positions after filtering and ordinary breakpoint reflow, preserving edits, actor identity and exactly one Scene2D action update per frame. Filtered-out editors still retire their native input sessions.
+- Keep a bottom scroll anchored while visible placeholders resolve to their measured heights, and exercise both bottom jumps and complete sequential catalog traversal in real OpenGL checks.
+- Package release libraries with their Maven directory hierarchy and audit all 45 archived artifacts, including coordinates, checksums, sources, Javadoc and Android nested classes. The original 1.4.0 library ZIP contains flattened files; its tag and assets remain preserved.
+- Retain the 1.4.0 font startup, high-DPI text/caret, wrapping, compact-window resize and split-pane improvements.
+
 ## 1.4.0 — 2026-12-08
 
 - Defer Mono font creation to the render-thread update path, reduce its starter glyph set to printable ASCII, and preserve metrics, kerning behavior and native pixels for existing starter text.

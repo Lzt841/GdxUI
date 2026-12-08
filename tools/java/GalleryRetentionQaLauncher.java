@@ -104,7 +104,27 @@ public final class GalleryRetentionQaLauncher extends ApplicationAdapter {
             scroll.setSmoothScrolling(false); scroll.setScrollY(scroll.getMaxY()); scroll.updateVisualScroll(); settle();
             check(gallery.findActor("demo-scale-box") != null, "Scrolling to the bottom builds the actual visible preview");
             check(gallery.findActor("demo-virtual-list") == null, "Jump scrolling does not construct skipped offscreen previews");
+            check(scroll.getVisualScrollY() >= scroll.getMaxY() - .5f,
+                "Bottom scroll stays anchored after visible placeholder heights resolve");
+            float bottomBeforeScale = scroll.getMaxY();
+            ui.metrics().setFontScale(1.25f); settle();
+            check(scroll.getMaxY() > bottomBeforeScale && scroll.getVisualScrollY() >= scroll.getMaxY() - .5f,
+                "Bottom scroll follows a later typography reflow without another scroll request");
+            ui.metrics().setFontScale(1); settle();
+            beforeActs = acts[0]; frames(5);
+            check(acts[0] - beforeActs == 5, "Retained preview acts exactly once per frame after a bottom jump");
             capture("catalog-bottom.png");
+            scroll.setSmoothScrolling(true);
+            float upwardRequest = scroll.getMaxY() - 160;
+            scroll.setScrollY(upwardRequest);
+            check(scroll.getVisualScrollY() > scroll.getScrollY(), "Smooth upward scroll begins with a distinct requested position");
+            ui.metrics().setFontScale(1.1f); settle();
+            check(Math.abs(scroll.getScrollY() - upwardRequest) < .5f && scroll.getScrollY() < scroll.getMaxY() - 1,
+                "Typography reflow preserves a pending user scroll away from the bottom");
+            ui.metrics().setFontScale(1); scroll.setSmoothScrolling(false);
+            scroll.setScrollY(0); scroll.updateVisualScroll(); settle();
+            check(scroll.getVisualScrollY() == 0 && tags == gallery.findActor("demo-tag-input"),
+                "Returning to the first viewport preserves scroll position and retained preview identity");
 
             filter("new UiTagInput("); settle();
             tags.getField().addListener(new FocusListener() {

@@ -313,25 +313,38 @@ public final class StartupPerformanceQaLauncher extends UiApplication {
         finally { pixmap.dispose(); }
     }
 
-    /** Drives the real scroll path to prove each deferred catalog batch remains reachable. */
+    /** Visits every deferred slot through the real scroll path, including after height changes. */
     private void advanceGalleryScrollForQa() {
         if (gallery == null) return;
         try {
-            java.lang.reflect.Field matchesField = ComponentGallery.class.getDeclaredField("componentMatches");
-            java.lang.reflect.Field shownField = ComponentGallery.class.getDeclaredField("componentCardsShown");
+            java.lang.reflect.Field slotsField = ComponentGallery.class.getDeclaredField("componentSlots");
             java.lang.reflect.Field scrollField = ComponentGallery.class.getDeclaredField("currentScroll");
-            matchesField.setAccessible(true); shownField.setAccessible(true); scrollField.setAccessible(true);
-            java.util.List<?> matches = (java.util.List<?>)matchesField.get(gallery);
+            slotsField.setAccessible(true); scrollField.setAccessible(true);
+            java.util.List<?> slots = (java.util.List<?>)slotsField.get(gallery);
             UiScrollPane scroll = (UiScrollPane)scrollField.get(gallery);
-            int shown = shownField.getInt(gallery);
-            if (matches == null || scroll == null) return;
+            if (slots.isEmpty() || scroll == null) return;
             scroll.setSmoothScrolling(false);
             scroll.validate();
-            if (shown >= matches.size()) {
-                galleryScrollComplete = true;
+            for (Object value : slots) {
+                Actor slot = (Actor)value;
+                java.lang.reflect.Field demoField = value.getClass().getDeclaredField("demo");
+                demoField.setAccessible(true); Object demo = demoField.get(value);
+                java.lang.reflect.Field previewField = demo.getClass().getDeclaredField("preview");
+                previewField.setAccessible(true); Object preview = previewField.get(demo);
+                if (preview != null) {
+                    java.lang.reflect.Field contentField = preview.getClass().getDeclaredField("content");
+                    contentField.setAccessible(true);
+                    if (contentField.get(preview) != null) continue;
+                }
+                com.badlogic.gdx.math.Vector2 position = slot.localToAscendantCoordinates(scroll,
+                    new com.badlogic.gdx.math.Vector2(0, slot.getHeight()));
+                scroll.setScrollY(scroll.getVisualScrollY() + scroll.getHeight() - position.y - 48);
+                scroll.updateVisualScroll();
                 return;
             }
+            galleryScrollComplete = true;
             scroll.setScrollY(scroll.getMaxY());
+            scroll.updateVisualScroll();
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError("Unable to drive the deferred component catalog", failure);
         }

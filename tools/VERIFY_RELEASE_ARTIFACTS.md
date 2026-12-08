@@ -2,18 +2,18 @@
 
 `verify-release-artifacts.py` uses Python 3.8+ and its standard library. Run it
 after publishing all nine modules to a local Maven staging repository, then run
-it again against JitPack after the tagged build completes:
+it against the distributed libraries ZIP and JitPack after the tagged build completes:
 
 ```powershell
 python tools/verify-release-artifacts.py `
-  --version v1.4.0 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.4.1 --commit YOUR_FULL_GIT_COMMIT `
   --repository D:/Project/GdxUI/build/release-repository `
-  --output build/release-1.3/local-audit
+  --output build/release-1.4.1/local-audit
 
 python tools/verify-release-artifacts.py `
-  --version v1.4.0 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.4.1 --commit YOUR_FULL_GIT_COMMIT `
   --repository https://jitpack.io `
-  --output build/release-1.3/jitpack-audit
+  --output build/release-1.4.1/jitpack-audit
 ```
 
 The repository argument is the Maven repository root, before the group's path.
@@ -21,6 +21,51 @@ The repository argument is the Maven repository root, before the group's path.
 of `YOUR_FULL_GIT_COMMIT`; the tool records that expected commit but does not
 prove the tag-to-build relationship. Verify Git and JitPack build provenance
 separately.
+
+Use the actual Python executable if Windows exposes only the Microsoft Store
+`python.exe` alias. The tool needs Python 3.8+ and no third-party packages.
+
+## Package and audit the libraries ZIP
+
+After publishing all nine libraries with version `v1.4.1`, create the release
+bundle from the Maven repository root with `package-release.ps1`:
+
+```powershell
+.\tools\package-release.ps1 -Version v1.4.1 `
+  -Repository C:/Users/YOUR_USER/.m2/repository `
+  -OutputDirectory build/release-1.4.1 `
+  -ShowcaseJar lwjgl3/build/libs/GdxUI-1.4.1.jar
+
+python tools/verify-release-artifacts.py `
+  --version v1.4.1 --commit YOUR_FULL_GIT_COMMIT `
+  --repository build/release-1.4.1/GdxUI-1.4.1-libraries.zip `
+  --output build/release-1.4.1/zip-audit
+```
+
+`ShowcaseJar` is optional. When provided, it is copied to the release directory
+as `GdxUI-1.4.1-showcase.jar` and included in `SHA256SUMS.txt`. This does not
+replace the packaged showcase runtime checks. The script also writes
+`libraries-manifest.json` with every Maven path, byte count and SHA-256.
+
+The ZIP must contain exactly 45 files with the full paths preserved, for example:
+
+```text
+com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1.jar
+com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1-sources.jar
+com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1-javadoc.jar
+com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1.pom
+com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1.module
+com/github/Lzt841/GdxUI/ui-android/v1.4.1/ui-android-v1.4.1.aar
+```
+
+Extracting this archive yields a Maven repository root. Passing an enumerated
+list of individual files to `Compress-Archive` can flatten their directories;
+the packaging script creates each ZIP entry using its Maven path explicitly
+and verifies all 45 entries against the source bytes. It refuses to overwrite
+existing final outputs. Use a fresh output directory for a repeated experiment.
+The ZIP audit checks the exact Maven paths, duplicate entries, unsafe paths and
+container CRC before applying the same artifact checks as a local or remote
+repository. It never reconstructs missing paths from flattened filenames.
 
 Each run copies or downloads all 45 expected main artifacts, source JARs,
 Javadoc JARs, POMs and Gradle module metadata files. It checks coordinates,

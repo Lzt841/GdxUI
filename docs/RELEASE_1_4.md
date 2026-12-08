@@ -39,3 +39,10 @@
 - 1440×900 真实 GL 启动探针完成画廊完整滚动，`gallery_scroll_complete=true`；首帧总渲染约 `31.84 ms`，首帧 draw 约 `20.07 ms`。这些数据不代表所有桌面合成器或移动设备的黑屏时间。
 
 Android/iOS 真机、跨显示器 density 动态切换、输入法组合输入和不同 GPU 的首屏纹理上传仍需在目标设备上继续验收。
+
+## 发布后结果与已知问题
+
+- `v1.4.0` 已公开发布，源码提交为 `e5252b196ce4e2d38f3d759fea88aaaba9e0fdb5`。JitPack 状态为 `ok`，返回同一源码 SHA 和全部九个模块；使用独立 Gradle 缓存的远端消费者编译成功并检查了 18 个文档附件。
+- GitHub `libraries` 通过，但 `desktop-gl` 在 `GalleryRetentionQaLauncher` 的已有离屏预览 Scene2D actions 断言失败。惰性追加还使一次滚动到底仅到达已追加部分的末尾。
+- 原始 `GdxUI-1.4.0-libraries.zip` 的 45 个文件平铺在根目录，没有保留 Maven 目录层级。单个库文件仍存在，但该 ZIP 不可直接解压作为 Maven 仓库。
+- 原始标签和发布资产保持不变。`1.4.1` 修复上述画廊与打包问题，并新增 ZIP 结构审计；见 [修订版验收记录](RELEASE_1_4_1.md)。

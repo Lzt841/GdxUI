@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit nine GdxUI publications from a Maven root, using only the Python standard library."""
+"""Audit nine GdxUI publications from a Maven root or ZIP, using only the Python standard library."""
 import argparse
 import concurrent.futures
 import datetime
@@ -48,7 +48,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True, help="Expected Git commit; recorded, not inferred from artifacts")
-    parser.add_argument("--repository", required=True, help="Maven repository root URL or directory")
+    parser.add_argument("--repository", required=True, help="Maven repository root URL, directory or release ZIP")
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--group", default="com.github.Lzt841.GdxUI")
     args = parser.parse_args()
@@ -66,6 +66,9 @@ def main():
         parser.error("repository must be an HTTP(S) Maven root or local directory")
     root = args.repository.rstrip("/") if remote else pathlib.Path(
         urllib.request.url2pathname(parsed.path) if parsed else args.repository).resolve()
+    zipped = not remote and root.is_file() and zipfile.is_zipfile(root)
+    if not remote and root.is_file() and not zipped:
+        parser.error("local repository files must be Maven repository ZIP archives")
     is_jitpack = remote and parsed.hostname == "jitpack.io"
     args.output.mkdir(parents=True, exist_ok=True)
     checks, compatibility, records = [], [], []
@@ -91,6 +94,9 @@ def main():
                         headers={"User-Agent": "GdxUI-Release-Artifact-Audit/1.2"})
                     with urllib.request.urlopen(request, timeout=30) as response:
                         data = response.read()
+                elif zipped:
+                    with zipfile.ZipFile(root) as repository_archive:
+                        data = repository_archive.read(relative)
                 else:
                     data = (root / relative).read_bytes()
                 if not data:
@@ -113,6 +119,28 @@ def main():
     jobs = [(module, kind, suffix) for module in MODULES for kind, suffix in (
         ("binary", ".aar" if module in ("ui-android", "ui-svg-android") else ".jar"),
         ("sources", "-sources.jar"), ("javadoc", "-javadoc.jar"), ("pom", ".pom"), ("metadata", ".module"))]
+    repository_record = {"type": "http" if remote else "zip" if zipped else "local"}
+    if remote:
+        repository_record["url"] = root
+    elif zipped:
+        # Audit the distributed container itself, rather than reconstructing
+        # Maven paths from flattened filenames and masking a packaging defect.
+        with zipfile.ZipFile(root) as repository_archive:
+            entries = repository_archive.namelist()
+            files = [name for name in entries if not name.endswith("/")]
+            expected_paths = {"/".join((args.group.replace(".", "/"), module,
+                              args.version, module + "-" + args.version + suffix))
+                              for module, _, suffix in jobs}
+            check(len(entries) == len(set(entries)), "repository", "ZIP has no duplicate entry names")
+            check(all(not pathlib.PurePosixPath(name).is_absolute()
+                      and ".." not in pathlib.PurePosixPath(name).parts and "\\" not in name
+                      for name in entries), "repository", "ZIP uses safe relative Maven paths")
+            check(len(files) == len(jobs) and set(files) == expected_paths,
+                  "repository", "ZIP preserves all 45 Maven artifact paths",
+                  {"missing": sorted(expected_paths - set(files)), "unexpected": sorted(set(files) - expected_paths)})
+            check(repository_archive.testzip() is None, "repository", "repository ZIP archive CRC")
+        repository_record["fileCount"] = len(files)
+        repository_record["sha256"] = hashlib.sha256(root.read_bytes()).hexdigest()
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         downloads = list(pool.map(load, jobs))
     by_module = {module: {a["kind"]: a for a in downloads if a["module"] == module} for module in MODULES}
@@ -228,7 +256,7 @@ def main():
         records.append(record)
     report = {"startedAtUtc": started, "finishedAtUtc": utc_now(), "version": args.version,
               "expectedCommit": args.commit.lower(), "commitProvenanceVerified": False, "group": args.group,
-              "repository": {"type": "http" if remote else "local", **({"url": root} if remote else {})},
+              "repository": repository_record,
               "expectedModuleCount": 9, "expectedArtifactCount": 45,
               "loadedArtifactCount": sum(a["loaded"] for a in downloads),
               "passedChecks": sum(c["pass"] for c in checks), "failedChecks": sum(not c["pass"] for c in checks),
