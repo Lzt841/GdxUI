@@ -1,6 +1,7 @@
 package com.lzt841.gdxui.widget;
 
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.lzt841.gdxui.NoGlUiContext;
 import com.lzt841.gdxui.UiContext;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,72 @@ import java.lang.reflect.Field;
 import static org.junit.jupiter.api.Assertions.*;
 
 class UiTreeViewUpdateTest {
+    @Test void cancellingSelectionRestoresOnlyNodesStillOwnedByTheTree() {
+        UiTreeView tree = new UiTreeView(NoGlUiContext.create());
+        UiTreeView.Node child = new UiTreeView.Node("child");
+        UiTreeView.Node root = new UiTreeView.Node("root").add(child);
+        root.setExpanded(true); tree.add(root); tree.setSelected(child);
+        tree.addListener(event -> {
+            if (event instanceof ChangeListener.ChangeEvent) event.cancel();
+            return false;
+        });
+        tree.setSelected(root); assertSame(child, tree.getSelected());
+        root.remove(child); assertNull(tree.getSelected());
+        assertThrows(IllegalArgumentException.class, () -> tree.setSelected(child));
+        assertEquals(java.util.Collections.singletonList(root), tree.getVisibleNodes());
+    }
+
+    @Test void removalCallbackCanMoveTheDetachedSubtreeToAnotherTree() {
+        UiContext ui = NoGlUiContext.create();
+        UiTreeView source = new UiTreeView(ui), destination = new UiTreeView(ui);
+        UiTreeView.Node leaf = new UiTreeView.Node("leaf");
+        UiTreeView.Node branch = new UiTreeView.Node("branch").add(leaf);
+        UiTreeView.Node root = new UiTreeView.Node("root").add(branch);
+        root.setExpanded(true); branch.setExpanded(true); source.add(root); source.setSelected(leaf);
+        source.onSelect(node -> { destination.add(branch); destination.setSelected(leaf); });
+        assertTrue(root.remove(branch));
+        assertSame(leaf, destination.getSelected()); assertNull(source.getSelected());
+        assertThrows(IllegalArgumentException.class, () -> source.setSelected(leaf));
+        assertEquals(java.util.Collections.singletonList(root), source.getVisibleNodes());
+    }
+
+    @Test void throwingSelectionCallbackStillDetachesRemovedChildAndRefreshesRows() {
+        UiContext ui = NoGlUiContext.create();
+        UiTreeView tree = new UiTreeView(ui);
+        UiTreeView.Node child = new UiTreeView.Node("child").add("grandchild");
+        UiTreeView.Node root = new UiTreeView.Node("root").add(child);
+        root.setExpanded(true); child.setExpanded(true); tree.add(root); tree.setSelected(child);
+        IllegalStateException rejected = new IllegalStateException("rejected");
+        tree.onSelect(node -> { throw rejected; });
+        assertSame(rejected, assertThrows(IllegalStateException.class, () -> root.remove(child)));
+        assertNull(child.getParent()); assertTrue(root.getChildren().isEmpty()); assertNull(tree.getSelected());
+        assertEquals(java.util.Collections.singletonList(root), tree.getVisibleNodes());
+        assertFalse(root.remove(child));
+        UiTreeView destination = new UiTreeView(ui);
+        destination.add(child); destination.setSelected(child.getChildren().get(0));
+        assertEquals(2, destination.getVisibleNodes().size(), "Removed descendants must be free to join another tree");
+        tree.onSelect(null); root.add("later");
+        assertEquals(2, tree.getVisibleNodes().size(), "The old tree must still accept structural changes");
+    }
+
+    @Test void throwingSelectionCallbackStillRemovesRootRowsAndReleasesItsSubtree() {
+        UiContext ui = NoGlUiContext.create(); UiTreeView tree = new UiTreeView(ui);
+        UiTreeView.Node child = new UiTreeView.Node("child");
+        UiTreeView.Node root = new UiTreeView.Node("root").add(child); root.setExpanded(true);
+        UiTreeView.Node remaining = new UiTreeView.Node("remaining");
+        tree.add(root).add(remaining); tree.setSelected(child);
+        IllegalStateException rejected = new IllegalStateException("rejected");
+        tree.onSelect(node -> { throw rejected; });
+        assertSame(rejected, assertThrows(IllegalStateException.class, () -> tree.remove(root)));
+        assertEquals(java.util.Collections.singletonList(remaining), tree.getRoots());
+        assertEquals(java.util.Collections.singletonList(remaining), tree.getVisibleNodes());
+        assertNull(tree.getSelected()); assertFalse(tree.remove(root));
+        UiTreeView destination = new UiTreeView(ui); destination.add(root); destination.setSelected(child);
+        assertSame(child, destination.getSelected()); assertEquals(2, destination.getVisibleNodes().size());
+        tree.onSelect(null); tree.add(new UiTreeView.Node("later"));
+        assertEquals(2, tree.getVisibleNodes().size());
+    }
+
     @Test void throwingSelectionCallbackDoesNotLockLaterStructuralChanges() {
         UiTreeView tree = new UiTreeView(NoGlUiContext.create());
         UiTreeView.Node child = new UiTreeView.Node("child");

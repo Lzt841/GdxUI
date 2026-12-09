@@ -4,6 +4,27 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TextAreaModelTest {
+    @Test void limitedReplacementCountsNormalizedNewlinesAndNoOpPreservesRedo() {
+        TextAreaModel model = new TextAreaModel();
+        model.setMaxLength(8); model.setText("a\nb\nc\n");
+        model.setSelection(4, 1);
+        assertTrue(model.insert("\r\nx\r\ny\r\nZ"));
+        assertEquals("a\nx\ny\nc\n", model.getText());
+        assertEquals(5, model.getLineCount());
+        assertArrayEquals(new int[] {0, 2, 4, 6, 8}, model.lineStarts());
+        assertTrue(model.undo());
+        assertEquals(4, model.getLineCount());
+        assertEquals("\nb\n", model.selectedText());
+        assertFalse(model.insert("\r\nb\r"));
+        assertFalse(model.hasSelection());
+        assertEquals(4, model.getCaret());
+        assertTrue(model.redo());
+        assertEquals(5, model.getLineCount());
+        model.selectAll(); assertTrue(model.deleteBackward(false));
+        assertEquals(1, model.getLineCount()); assertArrayEquals(new int[] {0}, model.lineStarts());
+        assertTrue(model.undo()); assertEquals(5, model.getLineCount());
+    }
+
     @Test void normalizesLineEndingsAndFindsEmptyFirstLine() {
         TextAreaModel model = new TextAreaModel(); model.setText("\r\nalpha\rbeta\r\n");
         assertEquals("\nalpha\nbeta\n", model.getText());

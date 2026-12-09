@@ -4,6 +4,7 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.files.FileHandle;
 import com.lzt841.gdxui.freetype.UiFreeType;
+import com.lzt841.gdxui.qa.UiFontAtlasBatchQa;
 import com.lzt841.gdxui.qa.UiHotPathPerformanceScene;
 
 /** Runs the exact EGL-compatible hot-path fixture on desktop first. */
@@ -21,6 +22,7 @@ public final class HotPathPerformanceQaLauncher extends ApplicationAdapter {
 
     @Override public void create() {
         try {
+            System.out.print(UiFontAtlasBatchQa.run(new FileHandle(output).child("font-atlas")));
             System.out.print(new UiHotPathPerformanceScene(new FileHandle(output)).run());
             System.out.println("HOT_PATH_PERFORMANCE_QA_OK");
         } finally { Gdx.app.exit(); }

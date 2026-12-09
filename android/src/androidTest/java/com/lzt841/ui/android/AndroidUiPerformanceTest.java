@@ -8,6 +8,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.lzt841.gdxui.qa.UiPerformanceScene;
 import com.lzt841.gdxui.qa.UiTouchLatencyScene;
 import com.lzt841.gdxui.qa.UiHotPathPerformanceScene;
+import com.lzt841.gdxui.qa.UiFontAtlasBatchQa;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,50 +19,53 @@ public final class AndroidUiPerformanceTest extends ActivityInstrumentationTestC
     public AndroidUiPerformanceTest() { super(AndroidLauncher.class); }
 
     public void testSharedComponentsAvoidOffscreenDrawAndScrollRelayout() throws Exception {
-        Intent intent = new Intent(Intent.ACTION_MAIN); intent.putExtra("gdxui.query", "Numeric inputs");
-        setActivityIntent(intent); getActivity(); getInstrumentation().waitForIdleSync();
-        CountDownLatch finished = new CountDownLatch(1); AtomicReference<Throwable> failure = new AtomicReference<>();
-        Gdx.app.postRunnable(() -> {
-            try {
-                FileHandle output = new FileHandle(new java.io.File(getActivity().getExternalFilesDir(null), "ui-performance"));
-                Log.i("GdxUiPerformance", new UiPerformanceScene(output).run());
-            } catch (Throwable problem) { failure.set(problem); }
-            finally { finished.countDown(); }
-        });
-        Gdx.graphics.requestRendering();
-        assertTrue("Android shared performance QA timeout", finished.await(120, TimeUnit.SECONDS));
-        if (failure.get() != null) throw new AssertionError("Android UI performance regression", failure.get());
+        runGlFixture("ui-performance", 120, output -> new UiPerformanceScene(output).run());
     }
 
     public void testLongPressUsesElapsedTimeAcrossClampedFrames() throws Exception {
-        Intent intent = new Intent(Intent.ACTION_MAIN); intent.putExtra("gdxui.query", "Numeric inputs");
-        setActivityIntent(intent); getActivity(); getInstrumentation().waitForIdleSync();
-        CountDownLatch finished = new CountDownLatch(1); AtomicReference<Throwable> failure = new AtomicReference<>();
-        Gdx.app.postRunnable(() -> {
-            try {
-                FileHandle output = new FileHandle(new java.io.File(getActivity().getExternalFilesDir(null), "ui-touch-latency"));
-                Log.i("GdxUiPerformance", new UiTouchLatencyScene(output).run());
-            } catch (Throwable problem) { failure.set(problem); }
-            finally { finished.countDown(); }
-        });
-        Gdx.graphics.requestRendering();
-        assertTrue("Android touch latency QA timeout", finished.await(120, TimeUnit.SECONDS));
-        if (failure.get() != null) throw new AssertionError("Android touch latency regression", failure.get());
+        runGlFixture("ui-touch-latency", 120, output -> new UiTouchLatencyScene(output).run());
     }
 
     public void testSharedTextChartAndLargeTableHotPaths() throws Exception {
+        // A slow EGL backend may take minutes to finish all four workloads. Release
+        // the render thread between them; a timeout applies to the active configuration.
+        AndroidLauncher activity = startFixtureActivity();
+        for (boolean dark : new boolean[] {false, true}) {
+            for (float scale : new float[] {1, 1.3f}) {
+                String path = "ui-hot-path-performance/" + (dark ? "dark-" : "light-") + (scale == 1 ? "100" : "130");
+                runGlFixture(activity, path, 240, output -> new UiHotPathPerformanceScene(output).run(dark, scale));
+            }
+        }
+    }
+
+    public void testMixedFontAtlasBatching() throws Exception {
+        runGlFixture("ui-font-atlas", 120, UiFontAtlasBatchQa::run);
+    }
+
+    private interface GlFixture { String run(FileHandle output); }
+
+    private AndroidLauncher startFixtureActivity() {
         Intent intent = new Intent(Intent.ACTION_MAIN); intent.putExtra("gdxui.query", "Numeric inputs");
-        setActivityIntent(intent); getActivity(); getInstrumentation().waitForIdleSync();
+        setActivityIntent(intent);
+        AndroidLauncher activity = getActivity(); getInstrumentation().waitForIdleSync();
+        return activity;
+    }
+
+    private void runGlFixture(String name, int timeoutSeconds, GlFixture fixture) throws Exception {
+        runGlFixture(startFixtureActivity(), name, timeoutSeconds, fixture);
+    }
+
+    private void runGlFixture(AndroidLauncher activity, String name, int timeoutSeconds, GlFixture fixture) throws Exception {
         CountDownLatch finished = new CountDownLatch(1); AtomicReference<Throwable> failure = new AtomicReference<>();
         Gdx.app.postRunnable(() -> {
             try {
-                FileHandle output = new FileHandle(new java.io.File(getActivity().getExternalFilesDir(null), "ui-hot-path-performance"));
-                Log.i("GdxUiPerformance", new UiHotPathPerformanceScene(output).run());
+                FileHandle output = new FileHandle(new java.io.File(activity.getExternalFilesDir(null), name));
+                Log.i("GdxUiPerformance", fixture.run(output));
             } catch (Throwable problem) { failure.set(problem); }
             finally { finished.countDown(); }
         });
         Gdx.graphics.requestRendering();
-        assertTrue("Android hot-path performance QA timeout", finished.await(240, TimeUnit.SECONDS));
-        if (failure.get() != null) throw new AssertionError("Android text/chart/table performance regression", failure.get());
+        assertTrue("Android " + name + " timeout", finished.await(timeoutSeconds, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError("Android " + name + " regression", failure.get());
     }
 }

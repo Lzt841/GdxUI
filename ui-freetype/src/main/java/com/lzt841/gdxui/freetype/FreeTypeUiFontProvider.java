@@ -38,6 +38,18 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
     }
 
     @Override public BitmapFont create(Face face, int rasterSize) {
+        return create(face, rasterSize, null);
+    }
+
+    @Override public BitmapFont createFallback(BitmapFont regular, int rasterSize) {
+        // A provider may serve several contexts/windows. Only share with the exact sibling
+        // supplied by this UiFonts, never a globally cached face or an independent editor.
+        Entry sibling = entries.get(regular);
+        return create(Face.CJK, rasterSize, sibling != null && sibling.face == Face.REGULAR
+            && sibling.rasterSize == rasterSize ? sibling.packer : null);
+    }
+
+    private BitmapFont create(Face face, int rasterSize, Atlas sibling) {
         if (disposed) throw new IllegalStateException("Font provider has been disposed");
         String resource = resourceFor(face);
         FileHandle file = Gdx.files.internal(resource);
@@ -46,7 +58,7 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
 
         FreeTypeFontGenerator generator = new FreeTypeFontGenerator(file);
         FreeTypeFontGenerator.FreeTypeFontParameter parameter = new FreeTypeFontGenerator.FreeTypeFontParameter();
-        PixmapPacker packer = createAtlasPacker();
+        Atlas packer = sibling == null ? createAtlasPacker() : sibling.retain();
         parameter.packer = packer;
         parameter.size = rasterSize;
         parameter.incremental = true;
@@ -63,16 +75,14 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         UiFreeTypeFontData data = new UiFreeTypeFontData();
         try {
             font = generator.generateFont(parameter, data);
-        } catch (RuntimeException exception) {
-            disposePacker(packer);
-            packer.dispose();
-            generator.dispose();
+        } catch (RuntimeException | Error exception) {
+            try { packer.dispose(); } finally { generator.dispose(); }
             throw exception;
         }
         font.setUseIntegerPositions(false);
         font.getData().markupEnabled = false;
         data.bindRenderRegions(font.getRegions());
-        Entry entry = new Entry(generator, (FreeTypeFontGenerator.FreeTypeBitmapFontData) font.getData(), face, packer);
+        Entry entry = new Entry(generator, data, face, rasterSize, packer);
         entries.put(font, entry);
         if (!primaryEntries.containsKey(face)) primaryEntries.put(face, entry);
         return font;
@@ -118,9 +128,22 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         }
     }
 
-    static PixmapPacker createAtlasPacker() {
-        return new PixmapPacker(MAX_TEXTURE_SIZE, MAX_TEXTURE_SIZE,
-            Pixmap.Format.RGBA8888, ATLAS_PADDING, false);
+    static Atlas createAtlasPacker() { return new Atlas(); }
+
+    // FreeTypeBitmapFontData.dispose() invokes its packer's dispose() once per font. Keep
+    // those releases balanced even when a window closes or fallback creation fails.
+    static final class Atlas extends PixmapPacker {
+        private int owners = 1;
+        Atlas() { super(MAX_TEXTURE_SIZE, MAX_TEXTURE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, false); }
+        Atlas retain() { owners++; return this; }
+        @Override public void dispose() {
+            if (owners == 0 || --owners != 0) return;
+            for (Page page : getPages()) {
+                Texture texture = page.getTexture();
+                if (texture != null) texture.dispose();
+            }
+            super.dispose();
+        }
     }
 
     @Override public boolean supports(Face face, int codePoint) {
@@ -167,16 +190,8 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         }
         font.setOwnsTexture(false);
         font.dispose();
-        disposePacker(entry.packer);
         entry.data.dispose();
         entry.generator.dispose();
-    }
-
-    private static void disposePacker(PixmapPacker packer) {
-        for (PixmapPacker.Page page : packer.getPages()) {
-            Texture texture = page.getTexture();
-            if (texture != null) texture.dispose();
-        }
     }
 
     @Override public void dispose() {
@@ -191,13 +206,15 @@ public final class FreeTypeUiFontProvider implements UiFontProvider, Disposable 
         final FreeTypeFontGenerator generator;
         final FreeTypeFontGenerator.FreeTypeBitmapFontData data;
         final Face face;
-        final PixmapPacker packer;
+        final int rasterSize;
+        final Atlas packer;
         final IntIntMap coverage = new IntIntMap();
         Entry(FreeTypeFontGenerator generator, FreeTypeFontGenerator.FreeTypeBitmapFontData data,
-              Face face, PixmapPacker packer) {
+              Face face, int rasterSize, Atlas packer) {
             this.generator = generator;
             this.data = data;
             this.face = face;
+            this.rasterSize = rasterSize;
             this.packer = packer;
         }
     }

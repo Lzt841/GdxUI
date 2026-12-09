@@ -95,13 +95,14 @@ jobs:
             -I tools/performance-verification.gradle \
             -I tools/component-expansion-qa.gradle \
             -I tools/table-viewport-performance-qa.gradle \
+            -I tools/hot-path-performance-qa.gradle \
             -I tools/gallery-retention-qa.gradle \
             -I tools/font-dependency-qa.gradle \
             -I tools/emoji-residency-qa.gradle \
             -I tools/startup-performance-qa.gradle \
             -I tools/packaged-showcase-qa.gradle \
             :lwjgl3:componentExpansionQa :lwjgl3:tableViewportQa :lwjgl3:galleryRetentionQa \
-            :lwjgl3:fontDependencyQa :lwjgl3:startupPerformanceQa \
+            :lwjgl3:hotPathPerformanceQa :lwjgl3:fontDependencyQa :lwjgl3:startupPerformanceQa \
             :lwjgl3:emojiResidencyQa \
             :lwjgl3:packagedShowcaseQa :lwjgl3:packagedComponentExpansionQa \
             -PdesktopOnly=true -PtableViewportLabel=ci -PstartupScene=emoji -PstartupLabel=ci \

@@ -22,6 +22,43 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Real Stage focus/event dispatch with a caller-supplied batch; no GL backend is needed. */
 class UiStageInputLifecycleTest {
+    @Test void focusedEditorsOnlyKeepRenderingForABlinkingCaretOrActiveGesture() {
+        for (boolean multiline : new boolean[]{false, true}) withStage(f -> {
+            Actor editor = editor(f.ui, multiline);
+            f.stage.addActor(editor); assertTrue(f.stage.setKeyboardFocus(editor));
+            f.ui.setReducedMotion(true);
+            editor.act(1f / 60); // Settle the focus transition before counting.
+            assertEquals(0, frameRequests(f, editor, 120), "A steady caret does not animate");
+
+            f.ui.setReducedMotion(false);
+            assertTrue(frameRequests(f, editor, 120) >= 120, "A visible blinking caret must still advance");
+            if (multiline) ((UiTextArea)editor).selectAll(); else ((UiTextField)editor).selectAll();
+            assertEquals(0, frameRequests(f, editor, 120), "A selection hides the blinking caret");
+
+            if (multiline) ((UiTextArea)editor).readOnly(true).model().setCaret(0, false);
+            else ((UiTextField)editor).readOnly(true).setCaretPosition(0, false);
+            assertEquals(0, frameRequests(f, editor, 120), "A read-only editor has no caret to blink");
+
+            // A held finger must continue receiving act() until the long-press deadline,
+            // even though the caret itself is static.
+            f.ui.setReducedMotion(true);
+            InputEvent down = new InputEvent(); down.setType(InputEvent.Type.touchDown);
+            down.setStageX(20); down.setStageY(16); down.setButton(Input.Buttons.LEFT);
+            editor.fire(down); assertTrue(down.isHandled());
+            editor.act(1f / 60);
+            assertTrue(frameRequests(f, editor, 1) > 0, "Do not put a pending touch gesture to sleep");
+            f.stage.cancelTouchFocus();
+            editor.act(1f / 60);
+            assertEquals(0, frameRequests(f, editor, 120), "Cancelling the gesture must let rendering settle");
+        });
+    }
+
+    private static int frameRequests(Fixture f, Actor editor, int frames) {
+        int before = f.renderRequests[0];
+        for (int frame = 0; frame < frames; frame++) editor.act(1f / 60);
+        return f.renderRequests[0] - before;
+    }
+
     @Test void hiddenPlainGroupAndTableRetireNativeEditsBeforeTheNextStageFrame() {
         for (boolean multiline : new boolean[]{false, true}) {
             for (boolean table : new boolean[]{false, true}) {
@@ -158,12 +195,15 @@ class UiStageInputLifecycleTest {
     private static void withStage(Consumer<Fixture> test) {
         Application previousApp = Gdx.app; Graphics previousGraphics = Gdx.graphics; Input previousInput = Gdx.input; Files previousFiles = Gdx.files;
         try {
-            Gdx.graphics = proxy(Graphics.class, (method, args) ->
-                method.equals("getWidth") || method.equals("getHeight") ? 800 : null);
+            int[] renderRequests = {0};
+            Gdx.graphics = proxy(Graphics.class, (method, args) -> {
+                if (method.equals("requestRendering")) renderRequests[0]++;
+                return method.equals("getWidth") || method.equals("getHeight") ? 800 : null;
+            });
             Gdx.app = proxy(Application.class, (method, args) -> method.equals("getType") ? Application.ApplicationType.Android : null);
             Gdx.input = proxy(Input.class, (method, args) -> null);
             Gdx.files = proxy(Files.class, (method, args) -> null);
-            Fixture fixture = new Fixture(); test.accept(fixture);
+            Fixture fixture = new Fixture(renderRequests); test.accept(fixture);
         } finally { Gdx.app = previousApp; Gdx.graphics = previousGraphics; Gdx.input = previousInput; Gdx.files = previousFiles; }
     }
 
@@ -197,7 +237,9 @@ class UiStageInputLifecycleTest {
         final UiContext ui = NoGlUiContext.create(); final int[] batchDisposals = {0};
         final Batch batch = proxy(Batch.class, (method, args) -> { if (method.equals("dispose")) batchDisposals[0]++; return null; });
         final RecordingAdapter adapter = new RecordingAdapter(); final UiStage stage;
-        Fixture() {
+        final int[] renderRequests;
+        Fixture(int[] renderRequests) {
+            this.renderRequests = renderRequests;
             ui.setWindowInsets(0, 0, 0, 0, 0);
             ui.setTextInputAdapter(adapter); stage = stage(ui, batch);
         }

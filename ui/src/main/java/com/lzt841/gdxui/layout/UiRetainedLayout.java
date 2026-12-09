@@ -98,7 +98,19 @@ abstract class UiRetainedLayout extends WidgetGroup {
     @Override public void invalidate() { super.invalidate(); measureDirty = true; }
     @Override protected void childrenChanged() {
         super.childrenChanged();
-        if (items != null) rebuildItems();
+        if (items != null) {
+            // Group notifies once per append. Rebuilding the entire index on
+            // each notification makes populating a grid quadratic.
+            Array<Actor> children = getChildren();
+            if (children.size == items.size + 1 && !itemByActor.containsKey(children.peek())) {
+                Actor child = children.peek();
+                Item item = new Item(child);
+                itemByActor.put(child, item);
+                items.add(item);
+            } else {
+                rebuildItems();
+            }
+        }
         if (ui != null) ui.requestRendering();
     }
     @Override protected void sizeChanged() {

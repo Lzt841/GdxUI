@@ -2,10 +2,10 @@
 .SYNOPSIS
 Packages all nine published libraries as a directly usable Maven repository ZIP.
 .EXAMPLE
-.\tools\package-release.ps1 -Version v1.4.1 `
+.\tools\package-release.ps1 -Version v1.5.0 `
   -Repository C:\Users\YOUR_USER\.m2\repository `
-  -OutputDirectory build\release-1.4.1 `
-  -ShowcaseJar lwjgl3\build\libs\GdxUI-1.4.1.jar
+  -OutputDirectory build\release-1.5.0 `
+  -ShowcaseJar lwjgl3\build\libs\GdxUI-1.5.0.jar
 
 The version must match the already published Maven coordinates, including the v
 prefix. The script does not build, publish or upload anything. It requires all 45

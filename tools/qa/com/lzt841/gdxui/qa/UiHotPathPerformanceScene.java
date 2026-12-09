@@ -9,6 +9,7 @@ import com.badlogic.gdx.graphics.PixmapIO;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.glutils.FrameBuffer;
 import com.badlogic.gdx.graphics.profiling.GLProfiler;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
@@ -20,6 +21,7 @@ import com.lzt841.gdxui.chart.ChartType;
 import com.lzt841.gdxui.chart.ChartView;
 import com.lzt841.gdxui.data.UiDataTable;
 import com.lzt841.gdxui.widget.UiScrollPane;
+import com.lzt841.gdxui.widget.UiTextArea;
 
 import java.util.Arrays;
 import java.util.Locale;
@@ -36,6 +38,15 @@ public final class UiHotPathPerformanceScene {
     public UiHotPathPerformanceScene(FileHandle output) { this.output = output; }
 
     public String run() {
+        return run(new boolean[] {false, true}, new float[] {1, 1.3f});
+    }
+
+    /** One complete configuration, so Android can return to its GL event loop between scenarios. */
+    public String run(boolean dark, float scale) {
+        return run(new boolean[] {dark}, new float[] {scale});
+    }
+
+    private String run(boolean[] themes, float[] scales) {
         output.mkdirs();
         ui = new UiContext(); ui.setReducedMotion(true); ui.fonts().maxGlyphsPerUpdate = 256;
         stage = new UiStage(ui, new ScreenViewport()); stage.getViewport().update(WIDTH, HEIGHT, true);
@@ -46,14 +57,15 @@ public final class UiHotPathPerformanceScene {
             .append("120-frame counter gates; CPU samples describe this process, not physical-device FPS.\n");
         try {
             framebuffer.begin();
-            for (boolean dark : new boolean[] {false, true}) {
+            for (boolean dark : themes) {
                 ui.setTheme(dark ? UiTheme.dark() : UiTheme.light());
-                for (float scale : new float[] {1, 1.3f}) {
+                for (float scale : scales) {
                     ui.metrics().setFontScale(scale);
                     String name = (dark ? "dark" : "light") + (scale == 1 ? "-100" : "-130");
                     captions(name);
                     charts(name);
                     table(name);
+                    wrappedEditor(name);
                 }
             }
             check(Gdx.gl.glGetError() == GL20.GL_NO_ERROR, "GL error in shared hot-path fixture");
@@ -156,17 +168,70 @@ public final class UiHotPathPerformanceScene {
         }
     }
 
+    private void wrappedEditor(String name) {
+        stage.clear();
+        UiTextArea editor = new UiTextArea(ui).wrap(true).lineNumbers(true).interactionMode(UiTextArea.InteractionMode.MOUSE);
+        editor.setBounds(12, 14, WIDTH - 24, HEIGHT - 28);
+        stage.addActor(editor);
+        String paragraph = "Wrapped 中文 e\u0301 👩‍💻: select text across a soft wrap and keep the caret aligned.";
+        StringBuilder document = new StringBuilder();
+        int paragraphs = 128;
+        for (int i = 0; i < paragraphs; i++) {
+            if (i != 0) document.append('\n');
+            document.append(paragraph);
+        }
+        editor.text(document.toString());
+        stage.setKeyboardFocus(editor);
+        settle(null);
+        int target = editor.model().lineStartAt(paragraphs / 2) + 7;
+        editor.model().setCaret(target, false);
+        long before = editor.getTextLineMeasurementCount();
+        check(stage.keyTyped('!') && editor.model().getCaret() == target + 1 && editor.getText().charAt(target) == '!',
+            "Wrapped Stage edit lost caret or text");
+        long measured = editor.getTextLineMeasurementCount() - before;
+        check(measured > 0 && measured < paragraphs, "A one-character edit remeasured the wrapped document: " + measured);
+        editor.model().setSelection(target - 4, target + 24);
+        float scroll = editor.getScrollLine();
+        Rectangle caret = new Rectangle(editor.getCaretBounds());
+        Pixmap incremental = editorFrame();
+        try {
+            // Changing width and back forces a full reflow at the original
+            // font, content and width. Freeze animation time for both draws.
+            float width = editor.getWidth();
+            editor.setWidth(width - 24); editor.getCaretBounds();
+            before = editor.getTextLineMeasurementCount();
+            editor.setWidth(width); editor.setScrollLine(scroll);
+            check(caret.equals(editor.getCaretBounds()), "Full reflow moved the selection caret: " + name);
+            long full = editor.getTextLineMeasurementCount() - before;
+            check(full >= paragraphs, "Reference did not remeasure all paragraphs");
+            Pixmap reference = editorFrame();
+            try {
+                check(incremental.getPixels().equals(reference.getPixels()), "Full reflow changed visible selection pixels: " + name);
+                PixmapIO.writePNG(output.child(name + "-wrapped-editor.png"), incremental, -1, true);
+            } finally { reference.dispose(); }
+            report.append("PASS ").append(name).append(" wrapped edit: measured rows=").append(measured)
+                .append(", full reflow rows=").append(full).append(", caret and framebuffer identical\n");
+        } finally { incremental.dispose(); }
+    }
+
+    private Pixmap editorFrame() {
+        ScreenUtils.clear(ui.theme().background);
+        stage.draw();
+        return ScreenUtils.getFrameBufferPixmap(0, 0, WIDTH, HEIGHT);
+    }
+
     private void settle(Runnable beforeRender) {
-        long generation = -1; int stable = 0;
+        long generation = -1, emojiGeneration = -1; int stable = 0;
         for (int frame = 0; frame < 1500; frame++) {
             if (beforeRender != null) beforeRender.run();
             render();
-            long current = ui.fonts().generation();
-            stable = current == generation && ui.fonts().pendingGlyphCount() == 0 && ui.fonts().pendingPageCount() == 0 ? stable + 1 : 0;
-            generation = current;
+            long current = ui.fonts().generation(), currentEmoji = ui.fonts().emoji().generation();
+            stable = current == generation && currentEmoji == emojiGeneration && ui.fonts().pendingGlyphCount() == 0
+                && ui.fonts().pendingPageCount() == 0 && ui.fonts().emoji().pendingUploadCount() == 0 ? stable + 1 : 0;
+            generation = current; emojiGeneration = currentEmoji;
             if (stable >= 16) return;
         }
-        throw new AssertionError("Font queues never settled");
+        throw new AssertionError("Font or emoji resources never settled");
     }
 
     private long[] textCounts() {

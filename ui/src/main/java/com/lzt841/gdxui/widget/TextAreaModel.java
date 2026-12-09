@@ -17,8 +17,11 @@ public final class TextAreaModel {
     private final ArrayDeque<State> redo = new ArrayDeque<State>();
 
     private static final class State {
-        final String text; final int caret, anchor;
-        State(String text, int caret, int anchor) { this.text = text; this.caret = caret; this.anchor = anchor; }
+        final String text;
+        final int caret, anchor, lineCount;
+        State(String text, int caret, int anchor, int lineCount) {
+            this.text = text; this.caret = caret; this.anchor = anchor; this.lineCount = lineCount;
+        }
     }
     static final class Snapshot {
         final State current;
@@ -109,12 +112,19 @@ public final class TextAreaModel {
 
     private boolean replace(String value, State before) {
         int start = getSelectionStart(), end = getSelectionEnd();
-        String insertion = limit(sanitize(value), maxLength - (text.length() - (end - start)));
-        if (insertion.isEmpty() && start == end) return false;
-        String next = text.substring(0, start) + insertion + text.substring(end);
-        if (next.equals(text)) { caret = anchor = start + insertion.length(); return false; }
+        int keptLength = text.length() - (end - start);
+        String insertion = limit(sanitize(value), maxLength - keptLength);
+        if (insertion.length() == end - start && text.regionMatches(start, insertion, 0, insertion.length())) {
+            caret = anchor = start + insertion.length();
+            return false;
+        }
+        // Append ranges directly. Making two substrings first copies nearly
+        // the entire document an extra time on every single-character edit.
+        String next = keptLength == 0 ? insertion : new StringBuilder(keptLength + insertion.length())
+            .append(text, 0, start).append(insertion).append(text, end, text.length()).toString();
+        int nextLineCount = lineCount - countBreaks(text, start, end) + countBreaks(insertion, 0, insertion.length());
         undo.push(before); while (undo.size() > 100) undo.removeLast(); redo.clear();
-        text = next; lineCount = countLines(text); caret = anchor = start + insertion.length(); return true;
+        text = next; lineCount = nextLineCount; caret = anchor = start + insertion.length(); return true;
     }
 
     public boolean deleteBackward(boolean byWord) {
@@ -178,8 +188,10 @@ public final class TextAreaModel {
     void restore(Snapshot checkpoint) {
         restore(checkpoint.current); undo.clear(); undo.addAll(checkpoint.undo); redo.clear(); redo.addAll(checkpoint.redo);
     }
-    private State snapshot() { return new State(text, caret, anchor); }
-    private void restore(State state) { text = state.text; lineCount = countLines(text); caret = state.caret; anchor = state.anchor; }
+    private State snapshot() { return new State(text, caret, anchor, lineCount); }
+    private void restore(State state) {
+        text = state.text; lineCount = state.lineCount; caret = state.caret; anchor = state.anchor;
+    }
 
     private int wordBoundary(int position, int direction) {
         int next = position;
@@ -198,7 +210,12 @@ public final class TextAreaModel {
     private static String sanitize(String value) {
         return value == null ? "" : value.replace("\r\n", "\n").replace('\r', '\n');
     }
-    private static int countLines(String value) { int lines = 1; for (int i = 0; i < value.length(); i++) if (value.charAt(i) == '\n') lines++; return lines; }
+    private static int countLines(String value) { return 1 + countBreaks(value, 0, value.length()); }
+    private static int countBreaks(String value, int start, int end) {
+        int breaks = 0;
+        for (int i = start; i < end; i++) if (value.charAt(i) == '\n') breaks++;
+        return breaks;
+    }
     private static String limit(String value, int max) {
         if (value.length() <= max) return value;
         int end = UiTextBoundary.floor(value, Math.max(0, max));

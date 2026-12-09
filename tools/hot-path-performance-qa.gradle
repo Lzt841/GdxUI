@@ -20,6 +20,6 @@ gradle.projectsEvaluated {
         maxHeapSize = '256m'
         jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
         group = 'verification'
-        description = 'Shared desktop/Android text, chart and 2000-row table cache counter gates.'
+        description = 'Shared desktop/Android checks for captions, charts, table scrolling and wrapped edit geometry.'
     }
 }

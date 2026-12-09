@@ -1,0 +1,68 @@
+// Real FreeType/GL wrapped edits against the current UI or a released ui JAR.
+// Each dimension runs sequentially; reports and actual framebuffers are kept.
+gradle.projectsEvaluated {
+    def desktop = gradle.rootProject.project(':lwjgl3')
+    def output = gradle.rootProject.layout.buildDirectory.dir('classes/wrapped-text-edit-performance-qa')
+    def baseline = gradle.rootProject.findProperty('wrappedEditBaseline')?.with { gradle.rootProject.file(it) }
+    if (baseline != null && !baseline.exists())
+        throw new GradleException("Wrapped edit baseline does not exist: ${baseline}")
+    def compileQa = desktop.tasks.register('compileWrappedTextEditPerformanceQa', JavaCompile) {
+        dependsOn desktop.tasks.named('classes')
+        source gradle.rootProject.file('tools/java/WrappedTextEditPerformanceQaLauncher.java')
+        source gradle.rootProject.file('tools/java/PerformanceBaseline.java')
+        classpath = desktop.sourceSets.main.runtimeClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(8)
+    }
+    def fixtures = []
+    [[1440, 900], [390, 844]].each { dimensions ->
+        def fixture = desktop.tasks.register("wrappedTextEditPerformanceQa${dimensions[0]}", JavaExec) {
+            dependsOn compileQa
+            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            if (baseline != null) {
+                classpath = desktop.files(baseline) + classpath
+                if (baseline.isFile()) systemProperty 'gdxui.qa.expectedJar', baseline.absolutePath
+            }
+            mainClass.set('WrappedTextEditPerformanceQaLauncher')
+            workingDir = gradle.rootProject.file('assets')
+            maxHeapSize = '384m'
+            jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1'
+            def label = gradle.rootProject.findProperty('wrappedEditLabel') ?: 'current'
+            def reportRoot = gradle.rootProject.file('build/visual-qa/wrapped-text-edit-performance')
+            def size = dimensions.join('x')
+            def destination = new File(reportRoot, "${label}/${size}")
+            if (gradle.rootProject.hasProperty('wrappedEditSamples'))
+                systemProperty 'gdxui.wrappedEdit.samples', gradle.rootProject.property('wrappedEditSamples').toString()
+            args dimensions[0].toString(), dimensions[1].toString(), destination.absolutePath
+            def compareLabel = gradle.rootProject.findProperty('wrappedEditCompare')
+            if (compareLabel != null) {
+                def reference = new File(reportRoot, "${compareLabel}/${size}")
+                if (reference.canonicalFile == destination.canonicalFile)
+                    throw new GradleException('Use separate labels for the reference and new captures.')
+                doLast {
+                    ['character', 'undo-character', 'newline', 'undo-newline'].each { operation ->
+                        ['rows.tsv', 'state.tsv', 'png'].each { extension ->
+                            def name = "${operation}.${extension}"
+                            def expected = new File(reference, name)
+                            def actual = new File(destination, name)
+                            if (!expected.isFile() || !actual.isFile() ||
+                                !org.apache.tools.ant.util.FileUtils.getFileUtils().contentEquals(expected, actual))
+                                throw new GradleException("Wrapped edit output differs or is missing: ${size}/${name}")
+                        }
+                    }
+                    logger.lifecycle("Matched all 12 wrapped edit geometry, caret/selection and PNG files for ${size}")
+                }
+            }
+            if (System.properties['os.name'].toLowerCase().contains('mac')) jvmArgs '-XstartOnFirstThread'
+            group = 'verification'
+        }
+        if (!fixtures.isEmpty()) { def previous = fixtures.last(); fixture.configure { mustRunAfter previous } }
+        fixtures.add(fixture)
+    }
+    desktop.tasks.register('wrappedTextEditPerformanceQa') {
+        dependsOn fixtures
+        group = 'verification'
+        description = '2000-paragraph wrapped edit/undo CPU allocation, exact geometry and actual GL framebuffer comparison.'
+    }
+}

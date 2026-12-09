@@ -36,17 +36,28 @@ public final class UiSvgVector extends Widget implements Disposable {
     public UiSvgVector speed(float speed) {
         if (Float.isNaN(speed) || Float.isInfinite(speed) || speed < 0)
             throw new IllegalArgumentException("Playback speed must be finite and non-negative");
+        if (this.speed == speed) return this;
         this.speed = speed;
+        if (speed > 0 && !disposed && playing && ascendantsVisible() && document.isAnimated()) requestRendering();
         return this;
     }
     public UiSvgVector tint(Color color) { tint.set(color == null ? Color.WHITE : color); requestRendering(); return this; }
 
     @Override public void act(float delta) {
         super.act(delta);
-        if (!disposed && isVisible() && playing && document.isAnimated() && speed > 0) {
-            document.setTime(document.getTime() + Math.max(0, delta) * speed);
-            requestRendering();
+        // Scene2D still acts descendants of hidden groups. Keep application
+        // Actions running, but do not let a hidden page's built-in animation
+        // keep a noncontinuous renderer awake.
+        if (disposed || !playing || speed == 0 || delta < 0 || !Float.isFinite(delta)
+            || !ascendantsVisible() || !document.isAnimated()) return;
+        if (delta > 0) {
+            float previous = document.getTime(), next = previous + delta * speed;
+            if (!Float.isFinite(next) || next == previous) return;
+            document.setTime(next);
         }
+        // The first frame after a backend resume can have a zero time step.
+        // Schedule the next one even though the timeline has not advanced yet.
+        requestRendering();
     }
 
     @Override public void draw(Batch batch, float parentAlpha) {

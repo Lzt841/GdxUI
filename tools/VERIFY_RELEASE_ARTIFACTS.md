@@ -6,14 +6,14 @@ it against the distributed libraries ZIP and JitPack after the tagged build comp
 
 ```powershell
 python tools/verify-release-artifacts.py `
-  --version v1.4.1 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.5.0 --commit YOUR_FULL_GIT_COMMIT `
   --repository D:/Project/GdxUI/build/release-repository `
-  --output build/release-1.4.1/local-audit
+  --output build/release-1.5.0/local-audit
 
 python tools/verify-release-artifacts.py `
-  --version v1.4.1 --commit YOUR_FULL_GIT_COMMIT `
+  --version v1.5.0 --commit YOUR_FULL_GIT_COMMIT `
   --repository https://jitpack.io `
-  --output build/release-1.4.1/jitpack-audit
+  --output build/release-1.5.0/jitpack-audit
 ```
 
 The repository argument is the Maven repository root, before the group's path.
@@ -27,35 +27,35 @@ Use the actual Python executable if Windows exposes only the Microsoft Store
 
 ## Package and audit the libraries ZIP
 
-After publishing all nine libraries with version `v1.4.1`, create the release
+After publishing all nine libraries with version `v1.5.0`, create the release
 bundle from the Maven repository root with `package-release.ps1`:
 
 ```powershell
-.\tools\package-release.ps1 -Version v1.4.1 `
+.\tools\package-release.ps1 -Version v1.5.0 `
   -Repository C:/Users/YOUR_USER/.m2/repository `
-  -OutputDirectory build/release-1.4.1 `
-  -ShowcaseJar lwjgl3/build/libs/GdxUI-1.4.1.jar
+  -OutputDirectory build/release-1.5.0 `
+  -ShowcaseJar lwjgl3/build/libs/GdxUI-1.5.0.jar
 
 python tools/verify-release-artifacts.py `
-  --version v1.4.1 --commit YOUR_FULL_GIT_COMMIT `
-  --repository build/release-1.4.1/GdxUI-1.4.1-libraries.zip `
-  --output build/release-1.4.1/zip-audit
+  --version v1.5.0 --commit YOUR_FULL_GIT_COMMIT `
+  --repository build/release-1.5.0/GdxUI-1.5.0-libraries.zip `
+  --output build/release-1.5.0/zip-audit
 ```
 
 `ShowcaseJar` is optional. When provided, it is copied to the release directory
-as `GdxUI-1.4.1-showcase.jar` and included in `SHA256SUMS.txt`. This does not
+as `GdxUI-1.5.0-showcase.jar` and included in `SHA256SUMS.txt`. This does not
 replace the packaged showcase runtime checks. The script also writes
 `libraries-manifest.json` with every Maven path, byte count and SHA-256.
 
 The ZIP must contain exactly 45 files with the full paths preserved, for example:
 
 ```text
-com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1.jar
-com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1-sources.jar
-com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1-javadoc.jar
-com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1.pom
-com/github/Lzt841/GdxUI/ui/v1.4.1/ui-v1.4.1.module
-com/github/Lzt841/GdxUI/ui-android/v1.4.1/ui-android-v1.4.1.aar
+com/github/Lzt841/GdxUI/ui/v1.5.0/ui-v1.5.0.jar
+com/github/Lzt841/GdxUI/ui/v1.5.0/ui-v1.5.0-sources.jar
+com/github/Lzt841/GdxUI/ui/v1.5.0/ui-v1.5.0-javadoc.jar
+com/github/Lzt841/GdxUI/ui/v1.5.0/ui-v1.5.0.pom
+com/github/Lzt841/GdxUI/ui/v1.5.0/ui-v1.5.0.module
+com/github/Lzt841/GdxUI/ui-android/v1.5.0/ui-android-v1.5.0.aar
 ```
 
 Extracting this archive yields a Maven repository root. Passing an enumerated

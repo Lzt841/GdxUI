@@ -10,7 +10,6 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.PixmapIO;
-import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout.GlyphRun;
@@ -312,10 +311,10 @@ public final class FreeTypeStarterPerformanceProbe extends ApplicationAdapter {
         BitmapFont font;
         void dispose() {
             if (font != null) { font.setOwnsTexture(false); font.dispose(); }
-            if (packer != null) for (PixmapPacker.Page page : packer.getPages()) {
-                Texture texture = page.getTexture(); if (texture != null) texture.dispose();
-            }
-            if (data != null) data.dispose(); else if (packer != null) packer.dispose();
+            // The provider's atlas owns the page textures; successful generation
+            // gives its release to the font data. No second page/pixmap disposal.
+            if (data != null) data.dispose();
+            if (font == null && packer != null) packer.dispose();
             if (generator != null) generator.dispose();
         }
     }

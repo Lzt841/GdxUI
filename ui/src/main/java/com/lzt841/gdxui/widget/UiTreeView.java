@@ -109,10 +109,9 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
         public Node add(String label) { return add(new Node(label)); }
         public boolean remove(Node child) {
             if (!children.remove(child)) return false;
-            UiTreeView tree = owner;
-            if (tree != null && tree.isInside(child, tree.selected)) tree.select(null);
-            child.parent = null; child.attach(null);
-            if (tree != null) tree.structureChanged();
+            child.parent = null;
+            child.attach(null);
+            if (owner != null) owner.nodeRemoved(child);
             return true;
         }
         private static boolean isAncestor(Node possibleAncestor, Node node) {
@@ -272,8 +271,14 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
     public boolean remove(Node root) {
         if (!roots.remove(root)) return false;
         root.attach(null);
-        if (isInside(root, selected)) select(null);
-        structureChanged(); return true;
+        nodeRemoved(root);
+        return true;
+    }
+    private void nodeRemoved(Node detached) {
+        // The model has already committed the removal, including ownership.
+        // Callbacks may reattach the subtree, veto a selection, or throw.
+        try { if (isInside(detached, selected)) select(null); }
+        finally { structureChanged(); }
     }
     private boolean isInside(Node root, Node node) {
         for (Node current = node; current != null; current = current.parent) if (current == root) return true;
@@ -316,7 +321,7 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
     }
     public Node getSelected() { return selected; }
     public void setSelected(Node node) {
-        if (node != null && !contains(node)) throw new IllegalArgumentException("Selected node does not belong to this tree");
+        if (node != null && node.owner != this) throw new IllegalArgumentException("Selected node does not belong to this tree");
         select(node);
     }
     public UiTreeView onSelect(Consumer<Node> listener) { selection = listener; return this; }
@@ -375,19 +380,13 @@ public class UiTreeView extends UiControl implements UiScrollTarget, UiGestureTa
     long preferredWidthBuildCount() { return preferredWidthBuildCount; }
     @Override public float getPrefHeight() { return 240; }
 
-    private boolean contains(Node find) {
-        for (Node root : roots) if (contains(root, find)) return true;
-        return false;
-    }
-    private boolean contains(Node current, Node find) {
-        if (current == find) return true;
-        if (current.loaded) for (Node child : current.children) if (contains(child, find)) return true;
-        return false;
-    }
     private void select(Node node) {
         if (selected == node) return;
         Node previous = selected; selected = node;
-        if (!WidgetSupport.changed(this)) { selected = previous; return; }
+        if (!WidgetSupport.changed(this)) {
+            selected = previous != null && previous.owner == this ? previous : null;
+            return;
+        }
         if (selection != null) selection.accept(node);
         ui.requestRendering();
     }

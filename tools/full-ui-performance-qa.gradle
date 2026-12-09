@@ -3,12 +3,45 @@
 gradle.projectsEvaluated {
     def desktop = gradle.rootProject.project(':lwjgl3')
     def output = gradle.rootProject.layout.buildDirectory.dir('classes/full-ui-performance-qa')
+    def runtime = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+    def baseline = gradle.rootProject.findProperty('performanceBaseline')?.with { gradle.rootProject.file(it) }
+    if (baseline != null) {
+        if (!baseline.exists()) throw new GradleException("Full UI baseline does not exist: ${baseline}")
+        runtime = desktop.files(baseline) + runtime
+    }
+    def textRuntime = runtime
+    // Optional comparisons affect only the GL QA JVM, never the library or its published POM.
+    def fontBaseline = gradle.rootProject.findProperty('performanceFontBaseline')?.with { gradle.rootProject.file(it) }
+    if (fontBaseline != null) {
+        if (!fontBaseline.isFile()) throw new GradleException("Missing FreeType baseline JAR: ${fontBaseline}")
+        runtime = desktop.files(fontBaseline) + runtime
+    }
+    def editorSource = gradle.rootProject.findProperty('performanceEditorSource')?.with { gradle.rootProject.file(it) }
+    def compileEditor
+    def editorClasses = gradle.rootProject.layout.buildDirectory.dir('classes/performance-editor')
+    if (editorSource != null) {
+        if (!editorSource.isFile() || editorSource.name != 'CodeEditor.java')
+            throw new GradleException("Expected upstream CodeEditor.java, got: ${editorSource}")
+        compileEditor = desktop.tasks.register('compilePerformanceEditor', JavaCompile) {
+            source editorSource
+            classpath = desktop.configurations.runtimeClasspath
+            destinationDirectory.set(editorClasses)
+            options.encoding = 'UTF-8'
+            options.release.set(8)
+        }
+        runtime = desktop.files(editorClasses) + runtime
+    }
+    def editorDependency = desktop.configurations.runtimeClasspath.incoming.artifactView {
+        componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+            id.group == 'com.github.Lzt841' && id.module == 'gdx-code-editor' }
+    }.files
     def compileQa = desktop.tasks.register('compileFullUiPerformanceQa', JavaCompile) {
         dependsOn desktop.tasks.named('classes')
         source gradle.rootProject.file('tools/java/FullUiPerformanceQaLauncher.java')
         source gradle.rootProject.file('tools/java/TextInteractionPerformanceQa.java')
         source gradle.rootProject.file('tools/java/PerformanceFrameCompare.java')
         source gradle.rootProject.file('tools/java/PerformanceAllocationRecording.java')
+        source gradle.rootProject.file('tools/java/PerformanceBaseline.java')
         classpath = desktop.sourceSets.main.runtimeClasspath
         destinationDirectory.set(output)
         options.encoding = 'UTF-8'
@@ -17,7 +50,7 @@ gradle.projectsEvaluated {
     def fixtures = []
     def textQa = desktop.tasks.register('textInteractionPerformanceQa', JavaExec) {
         dependsOn compileQa
-        classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        classpath = textRuntime
         mainClass.set('TextInteractionPerformanceQa')
         maxHeapSize = '384m'
         jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
@@ -26,14 +59,22 @@ gradle.projectsEvaluated {
     [[1440, 900], [390, 844]].each { dimensions ->
         def task = desktop.tasks.register("fullUiPerformanceQa${dimensions[0]}", JavaExec) {
             dependsOn compileQa
-            classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+            if (compileEditor != null) dependsOn compileEditor
+            classpath = runtime
             mainClass.set('FullUiPerformanceQaLauncher')
+            if (baseline?.isFile()) systemProperty 'gdxui.qa.expectedJar', baseline.absolutePath
+            if (fontBaseline != null) systemProperty 'gdxui.qa.expectedFont', fontBaseline.absolutePath
+            doFirst {
+                systemProperty 'gdxui.qa.expectedEditor', (editorSource == null ?
+                    editorDependency.singleFile : editorClasses.get().asFile).absolutePath
+            }
             workingDir = gradle.rootProject.file('assets')
             maxHeapSize = '384m'
             jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
             def label = gradle.rootProject.findProperty('performanceLabel') ?: 'current'
             ['performanceSamples': 'gdxui.qa.samples',
              'performanceScenes': 'gdxui.qa.scenes',
+             'performanceGutterChecks': 'gdxui.qa.gutterChecks',
              'performanceAllocations': 'gdxui.qa.allocations'].each { property, setting ->
                 if (gradle.rootProject.hasProperty(property)) {
                     systemProperty setting, gradle.rootProject.property(property).toString()

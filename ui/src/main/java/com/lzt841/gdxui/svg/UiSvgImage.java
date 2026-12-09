@@ -69,10 +69,15 @@ public final class UiSvgImage extends Widget {
 
     /** Copies the tint so caller color instances remain independently mutable. */
     public UiSvgImage setTint(Color tint) {
-        this.tint.set(tint == null ? Color.WHITE : tint);
+        Color next = tint == null ? Color.WHITE : tint;
+        if (next != this.tint && this.tint.r == next.r && this.tint.g == next.g
+            && this.tint.b == next.b && this.tint.a == next.a) return this;
+        this.tint.set(next);
+        requestRendering();
         return this;
     }
 
+    /** Mutable tint. Pass it to setTint after editing it directly to request a redraw. */
     public Color getTint() { return tint; }
     public TextureRegion getTextureRegion() { return region; }
 

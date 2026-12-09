@@ -42,7 +42,7 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
     private static final float TEXT_MARKER_BOTTOM_OFFSET = 15;
     private static final float TEXT_MARKER_HEIGHT = 18;
     private final TextAreaModel model = new TextAreaModel();
-    private final List<VisualLine> visualLines = new ArrayList<VisualLine>();
+    private List<VisualLine> visualLines = new ArrayList<VisualLine>();
     private String placeholder = "";
     private boolean wrapping;
     private boolean lineNumbers;
@@ -61,6 +61,7 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
     private String visualText;
     private String measuredDocument;
     private boolean measuredWrapping, measuredLineNumbers;
+    private float measuredWrapWidth = Float.NaN;
     private long textLineMeasurementCount;
     private long visualFontGeneration = Long.MIN_VALUE;
     private float widestVisualLine, cachedNumberWidth;
@@ -643,15 +644,18 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         return Math.max(0, widestVisualLine - available + 4);
     }
     private List<VisualLine> visualLines() {
-        long fontGeneration = ui.fonts().textGeneration(model.getText());
-        if (getWidth() == visualWidth && model.getText().equals(visualText)
-            && fontGeneration == visualFontGeneration && !visualLines.isEmpty()) return visualLines;
-        // A normal edit changes one logical line, not every line's glyph
-        // advances. Retain measurements for the unchanged prefix and suffix;
-        // line wrappers remap document offsets and line numbers after inserts.
         String document = model.getText();
-        List<VisualLine> previous = !wrapping && !measuredWrapping && measuredDocument != null
-            && fontGeneration == visualFontGeneration ? new ArrayList<VisualLine>(visualLines) : null;
+        long fontGeneration = ui.fonts().textGeneration(document);
+        if (getWidth() == visualWidth && document.equals(visualText)
+            && fontGeneration == visualFontGeneration && !visualLines.isEmpty()) return visualLines;
+        // Wrapping is local to a logical paragraph. An edit can reuse every
+        // unchanged paragraph's visual rows while the available width and
+        // font metrics stay unchanged. Line wrappers remap their offsets and
+        // line numbers after inserts without measuring their glyphs again.
+        float wrapWidth = Math.max(FONT_SIZE, getWidth() - leftInset() - 12);
+        List<VisualLine> previous = wrapping == measuredWrapping && (!wrapping || wrapWidth == measuredWrapWidth)
+            && measuredDocument != null
+            && fontGeneration == visualFontGeneration ? visualLines : null;
         int prefix = 0, suffix = 0;
         if (previous != null) {
             int limit = Math.min(document.length(), measuredDocument.length());
@@ -659,61 +663,70 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
             while (suffix < limit - prefix && document.charAt(document.length() - suffix - 1)
                 == measuredDocument.charAt(measuredDocument.length() - suffix - 1)) suffix++;
         }
-        visualWidth = getWidth(); visualText = model.getText(); visualFontGeneration = fontGeneration; visualLines.clear(); widestVisualLine = 0;
-        float wrapWidth = Math.max(FONT_SIZE, getWidth() - leftInset() - 12);
         int[] starts = model.lineStarts();
-        int[] boundaries = wrapping ? UiTextBoundary.boundaries(model.getText()) : null;
+        List<VisualLine> rows = new ArrayList<VisualLine>(previous == null ? starts.length : Math.min(previous.size(), document.length()));
+        int previousCursor = 0;
+        int previousLogicalCount = previous == null || previous.isEmpty() ? 0 : previous.get(previous.size() - 1).logicalLine + 1;
         for (int line = 0; line < starts.length; line++) {
-            int start = starts[line], end = line + 1 < starts.length ? starts[line + 1] - 1 : model.getText().length();
-            if (!wrapping || start == end) {
-                VisualLine retained = null;
-                if (previous != null) {
-                    int oldIndex = end <= prefix ? line : start >= document.length() - suffix
-                        ? line - (starts.length - previous.size()) : -1;
-                    if (oldIndex >= 0 && oldIndex < previous.size()) {
-                        VisualLine old = previous.get(oldIndex);
-                        int shift = end <= prefix ? 0 : document.length() - measuredDocument.length();
-                        if (old.start + shift == start && old.end + shift == end) retained = old;
+            int start = starts[line], end = line + 1 < starts.length ? starts[line + 1] - 1 : document.length();
+            if (previous != null) {
+                int oldLine = end <= prefix ? line : start >= document.length() - suffix
+                    ? line - (starts.length - previousLogicalCount) : -1;
+                if (oldLine >= 0 && oldLine < previousLogicalCount) {
+                    while (previousCursor < previous.size() && previous.get(previousCursor).logicalLine < oldLine) previousCursor++;
+                    int first = previousCursor;
+                    int last = first;
+                    while (last < previous.size() && previous.get(last).logicalLine == oldLine) last++;
+                    int shift = end <= prefix ? 0 : document.length() - measuredDocument.length();
+                    if (first < last && previous.get(first).start + shift == start
+                        && previous.get(last - 1).end + shift == end) {
+                        for (int i = first; i < last; i++) {
+                            VisualLine retained = previous.get(i);
+                            rows.add(shift == 0 && retained.logicalLine == line && measuredLineNumbers == lineNumbers
+                                ? retained : new VisualLine(retained.start + shift, retained.end + shift, line, retained));
+                        }
+                        previousCursor = last;
+                        continue;
                     }
                 }
-                visualLines.add(retained == null ? new VisualLine(start, end, line)
-                    : retained.start == start && retained.end == end && retained.logicalLine == line
-                        && measuredLineNumbers == lineNumbers ? retained : new VisualLine(start, end, line, retained));
-                continue;
             }
-            int chunkStart = start;
-            int boundaryIndex = java.util.Arrays.binarySearch(boundaries, start);
-            String paragraph = model.getText().substring(start, end);
-            UiFonts.LineMeasurement paragraphMeasurement = ui.fonts().monoLineMeasurement(this, paragraph, FONT_SIZE);
-            while (chunkStart < end) {
-                int cursor = chunkStart, lastBreakEnd = -1;
-                int nextBoundaryIndex = boundaryIndex;
-                float width = 0;
-                while (cursor < end) {
-                    int next = boundaries[nextBoundaryIndex + 1];
-                    float glyph;
-                    if (paragraphMeasurement != null) {
-                        glyph = paragraphMeasurement.advance(cursor - start, next - start);
-                    } else {
-                        glyph = ui.fonts().monoAdvance(model.getText().substring(cursor, next), FONT_SIZE);
-                    }
-                    if (width + glyph > wrapWidth && cursor > chunkStart) break;
-                    width += glyph;
-                    if (Character.isWhitespace(model.getText().charAt(cursor))) lastBreakEnd = next;
-                    cursor = next; nextBoundaryIndex++;
-                }
-                int chunkEnd = cursor;
-                if (wrapping && cursor < end && lastBreakEnd > chunkStart) chunkEnd = lastBreakEnd;
-                if (chunkEnd <= chunkStart) chunkEnd = boundaries[boundaryIndex + 1];
-                visualLines.add(new VisualLine(chunkStart, chunkEnd, line));
-                chunkStart = chunkEnd;
-                boundaryIndex = chunkEnd == cursor ? nextBoundaryIndex : java.util.Arrays.binarySearch(boundaries, chunkEnd);
-            }
+            if (wrapping && start < end) appendWrappedRows(rows, document, line, start, end, wrapWidth);
+            else rows.add(new VisualLine(start, end, line));
         }
-        if (visualLines.isEmpty()) visualLines.add(new VisualLine(0, 0, 0));
-        for (VisualLine line : visualLines) widestVisualLine = Math.max(widestVisualLine, line.advances[line.advances.length - 1]);
+        // Publish only complete measurements. A font provider can fail during
+        // measurement; a later retry must not pick up half the document.
+        float widest = 0;
+        for (VisualLine row : rows) widest = Math.max(widest, row.advances[row.advances.length - 1]);
+        visualLines = rows;
+        widestVisualLine = widest;
+        visualWidth = getWidth(); visualText = document; visualFontGeneration = fontGeneration;
         measuredDocument = document; measuredWrapping = wrapping; measuredLineNumbers = lineNumbers;
+        measuredWrapWidth = wrapWidth;
         return visualLines;
+    }
+
+    private void appendWrappedRows(List<VisualLine> rows, String document, int line, int start, int end, float wrapWidth) {
+        String paragraph = document.substring(start, end);
+        int[] boundaries = UiTextBoundary.boundaries(paragraph);
+        UiFonts.LineMeasurement measurement = ui.fonts().monoLineMeasurement(this, paragraph, FONT_SIZE);
+        int rowStart = 0;
+        while (rowStart < boundaries.length - 1) {
+            int cursor = rowStart, lastBreak = -1;
+            float width = 0;
+            while (cursor < boundaries.length - 1) {
+                int from = boundaries[cursor], to = boundaries[cursor + 1];
+                float glyph = measurement != null ? measurement.advance(from, to)
+                    : ui.fonts().monoAdvance(paragraph.substring(from, to), FONT_SIZE);
+                // A single wide grapheme always fits on its own row.
+                if (width + glyph > wrapWidth && cursor > rowStart) break;
+                width += glyph;
+                cursor++;
+                if (Character.isWhitespace(paragraph.charAt(from))) lastBreak = cursor;
+            }
+            int rowEnd = cursor < boundaries.length - 1 && lastBreak > rowStart ? lastBreak : cursor;
+            rows.add(new VisualLine(start + boundaries[rowStart], start + boundaries[rowEnd], line));
+            rowStart = rowEnd;
+        }
     }
     /** Diagnostic counter: actual line measurements, excluding reused unchanged lines. */
     public long getTextLineMeasurementCount() { return textLineMeasurementCount; }
@@ -932,7 +945,12 @@ public class UiTextArea extends UiControl implements UiKeyboardCapture, UiScroll
         if (activePointer != -1 && handleMoved && (selectionHandle != 0 || longPressSelection)) advanceTouchSelection(delta);
         touchSelection.update(delta);
         if (nativeSession || isFocused()) syncNativeCaret();
-        if (isFocused()) { blinkTime += delta; ui.requestRendering(); }
+        if (isFocused()) {
+            blinkTime += delta;
+            // A held pointer still needs act() for long-press and edge scrolling.
+            if (activePointer != -1 || (!readOnly && !model.hasSelection() && !ui.isReducedMotion()))
+                ui.requestRendering();
+        }
     }
     @Override public void draw(Batch batch, float parentAlpha) {
         validate();

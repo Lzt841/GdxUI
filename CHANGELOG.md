@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 — 2026-12-09
+
+- Pack the regular FreeType font and its CJK fallback into shared texture pages within each font collection. Mixed text can stay in one draw batch while each face keeps its own metrics and kerning. See the [desktop and Android measurements](docs/PERFORMANCE_OPTIMIZATION_ROUND13_2026_12_09.md).
+- Reuse unchanged wrapped paragraphs in multiline editors. Normal edits, newline changes and undo retain caret advances and selections; changes to available width or font metrics still trigger reflow.
+- Let focused single-line and multiline editors stop requesting frames for a steady caret, a selection or a read-only field. Active pointer gestures and a blinking insertion caret still receive updates.
+- Cache responsive grid row heights, preserve raw actors' natural heights across column changes, and append children to retained layouts without rebuilding the index on each append.
+- Stop hidden SVG animations from requesting frames and redraw raster SVGs after a tint change. Tree selection now checks node ownership directly and removal remains consistent when selection listeners cancel or throw.
+- See the [round twelve measurements and reproduction steps](docs/PERFORMANCE_OPTIMIZATION_ROUND12_2026_12_09.md) for the release-JAR comparison and remaining frame-time limits.
+
 ## 1.4.1
 
 - Preserve the component gallery's complete scroll range with lightweight card slots while constructing card shells and previews only near the viewport. A direct jump to the bottom reaches the last component without building skipped virtual-list datasets.

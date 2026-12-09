@@ -169,7 +169,8 @@ public final class UiFonts implements Disposable {
     }
 
     private BitmapFont createProvided(UiFontProvider provider, UiFontProvider.Face face) {
-        BitmapFont font = provider.create(face, (int) referenceSize);
+        BitmapFont font = face == UiFontProvider.Face.CJK
+            ? provider.createFallback(regular, (int) referenceSize) : provider.create(face, (int) referenceSize);
         if (font == null) throw new IllegalStateException("Font provider returned null for " + face);
         prepare(font);
         faceForFont.put(font, face);

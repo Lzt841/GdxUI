@@ -219,7 +219,7 @@ public final class ComponentGallery extends Table implements Disposable {
         versionTitle.add(new UiLabel(ui, "Built for real apps", 12).medium()).growX().left();
         version.add(versionTitle).growX(); version.row();
         version.add(muted("Small details. Better experiences.", 10)).left().padTop(7); version.row();
-        version.add(new UiBadge(ui, "v1.4.1", UiBadge.Tone.ACCENT)).left().padTop(12);
+        version.add(new UiBadge(ui, "v1.5.0", UiBadge.Tone.ACCENT)).left().padTop(12);
         rail.add(version).growX().padBottom(17); rail.row();
         Table profile = new Table();
         profile.add(new Avatar()).size(30).padRight(10);
@@ -1599,7 +1599,7 @@ public final class ComponentGallery extends Table implements Disposable {
         Table demo = new Table();
         UiTimeline timeline = new UiTimeline(ui)
             .addEvent("10:42 AM", "Design review completed", "The team approved the updated workspace.", UiBadge.Tone.SUCCESS)
-            .addEvent("9:18 AM", "New version published", "Version 1.4.1 is ready to share.", UiBadge.Tone.ACCENT);
+            .addEvent("9:18 AM", "New version published", "Version 1.5.0 is ready to share.", UiBadge.Tone.ACCENT);
         demo.add(timeline).growX().minWidth(0);
         return demo;
     }
@@ -2383,7 +2383,7 @@ public final class ComponentGallery extends Table implements Disposable {
             }
         };
         bar.pad(0, phone() ? 16 : 24, 0, phone() ? 16 : 24); bar.add(new StatusDot()).size(6).padRight(7); bar.add(muted("All systems ready", 10)); bar.add().growX();
-        bar.add(muted(phone() ? "GdxUI 1.4.1" : "libGDX 1.14    /    GdxUI 1.4.1", 10)); return bar;
+        bar.add(muted(phone() ? "GdxUI 1.5.0" : "libGDX 1.14    /    GdxUI 1.5.0", 10)); return bar;
     }
     private UiLabel muted(String text, float size) { return new UiLabel(ui, text, size).color(ui.theme().muted); }
     private boolean phone() { return ui.stage().getWidth() > 0 && ui.stage().getWidth() < 640; }

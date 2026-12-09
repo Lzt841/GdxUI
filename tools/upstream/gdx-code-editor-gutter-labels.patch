@@ -1,0 +1,59 @@
+diff --git a/core/src/main/java/com/lzt841/editor/CodeEditor.java b/core/src/main/java/com/lzt841/editor/CodeEditor.java
+index 3e4eabb..ded39e0 100644
+--- a/core/src/main/java/com/lzt841/editor/CodeEditor.java
++++ b/core/src/main/java/com/lzt841/editor/CodeEditor.java
+@@ -574,6 +574,12 @@ public class CodeEditor extends Widget {
+     private boolean clipAreaEnabled = true;
+     private boolean customClipArea;
+     private boolean lineNumbersVisible = true;
++    // Only decimal text is cached. Width still uses the current font, zoom and gutter style.
++    private int gutterCountKey;
++    private String gutterCountText;
++    private static final int GUTTER_LABEL_SLOTS = 256;
++    private int[] gutterNumberKeys;
++    private String[] gutterNumberLabels;
+     private boolean lineNumbersFixed = true;
+     private boolean magnifierEnabled = true;
+     private boolean transientCaretHandleEnabled = true;
+@@ -8325,7 +8331,7 @@ public class CodeEditor extends Widget {
+                 drawGutterMarks(batch, line, rowBottom);
+                 drawFoldIndicator(batch, line, rowBottom, baseline);
+                 if (lineNumbersVisible) {
+-                    String lineNumber = Integer.toString(line + 1);
++                    String lineNumber = gutterNumberLabel(line + 1);
+                     float numberWidth = measureText(lineNumber);
+                     float lineNumberRight = getGutterLineNumberRightX();
+                     style.font.draw(
+@@ -11467,13 +11473,31 @@ public class CodeEditor extends Widget {
+         Actor.POOLS.free(ScissorStack.popScissors());
+     }
+ 
++    private String gutterNumberLabel(int number) {
++        if (gutterNumberLabels == null) {
++            gutterNumberKeys = new int[GUTTER_LABEL_SLOTS];
++            gutterNumberLabels = new String[GUTTER_LABEL_SLOTS];
++        }
++        int slot = number & (GUTTER_LABEL_SLOTS - 1);
++        if (gutterNumberKeys[slot] != number) {
++            gutterNumberLabels[slot] = Integer.toString(number);
++            gutterNumberKeys[slot] = number;
++        }
++        return gutterNumberLabels[slot];
++    }
++
+     private float getGutterWidth() {
+         if (!lineNumbersVisible) {
+             return 0f;
+         }
+ 
+         float foldIndicatorWidth = !foldRegionsByStart.isEmpty() ? getFoldIndicatorWidth() : 0f;
+-        float numberWidth = measureText(Integer.toString(Math.max(1, document.getLineCount())));
++        int count = Math.max(1, document.getLineCount());
++        if (count != gutterCountKey) {
++            gutterCountText = Integer.toString(count);
++            gutterCountKey = count;
++        }
++        float numberWidth = measureText(gutterCountText);
+         float foldGap = foldIndicatorWidth > 0f ? style.gutterFoldIndicatorGap : 0f;
+         return Math.max(
+             style.gutterMinWidth,

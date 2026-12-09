@@ -681,7 +681,12 @@ public class UiTextField extends UiControl implements UiCaretTarget, UiGestureTa
         if (activePointer != -1 && handleMoved && (selectionHandle != 0 || longPressSelection)) advanceTouchSelection(delta);
         touchSelection.update(delta);
         if (nativeSession || isFocused()) syncNativeCaret();
-        if (isFocused()) { blinkTime += delta; ui.requestRendering(); }
+        if (isFocused()) {
+            blinkTime += delta;
+            // A held pointer still needs act() for long-press and edge scrolling.
+            if (activePointer != -1 || (!readOnly && !model.hasSelection() && !ui.isReducedMotion()))
+                ui.requestRendering();
+        }
     }
 
     private boolean selectionVisible() {

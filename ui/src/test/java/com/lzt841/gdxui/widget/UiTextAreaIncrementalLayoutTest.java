@@ -35,6 +35,72 @@ class UiTextAreaIncrementalLayoutTest {
         assertEquals(6, field(undone.get(1), "start"));
         assertSame(field(original.get(1), "advances"), field(undone.get(1), "advances"));
     }
+    @Test void wrappedEditsOnlyMeasureTheChangedParagraphAndMatchFullReflow() throws Exception {
+        UiContext ui = NoGlUiContext.create();
+        UiTextArea area = new UiTextArea(ui).wrap(true).lineNumbers(true).text(document()); area.setSize(160, 200);
+        List<?> before = new ArrayList<Object>(lines(area));
+        Object suffix = firstLogicalRow(before, 1001);
+        long count = area.getTextLineMeasurementCount();
+        area.model().setCaret(area.model().lineStartAt(1000) + 3, false); area.model().insert("!");
+        List<?> after = lines(area);
+        int changedRows = 0;
+        for (Object row : after) if ((Integer)field(row, "logicalLine") == 1000) changedRows++;
+        assertTrue(changedRows > 1, "The edited paragraph must actually be wrapped");
+        assertEquals(count + changedRows, area.getTextLineMeasurementCount(), "Unchanged wrapped paragraphs must retain their measurements");
+        assertSame(before.get(0), after.get(0));
+        Object movedSuffix = firstLogicalRow(after, 1001);
+        assertSame(field(suffix, "advances"), field(movedSuffix, "advances"));
+        assertEquals((int)field(suffix, "start") + 1, field(movedSuffix, "start"));
+        assertGeometryMatchesFresh(ui, area);
+    }
+    @Test void wrappedNewlineInsertionDeletionAndUndoRetainWholeUnchangedParagraphs() throws Exception {
+        UiContext ui = NoGlUiContext.create();
+        UiTextArea area = new UiTextArea(ui).wrap(true).lineNumbers(true)
+            .text("alpha beta gamma\ndelta epsilon zeta\neta theta iota\n"); area.setSize(125, 200);
+        List<?> original = new ArrayList<Object>(lines(area));
+        Object second = firstLogicalRow(original, 1), third = firstLogicalRow(original, 2);
+        area.model().setCaret(area.model().lineStartAt(1), false); area.model().insert("\nnew wrapped paragraph\n");
+        List<?> inserted = lines(area);
+        assertSame(field(second, "advances"), field(firstLogicalRow(inserted, 3), "advances"));
+        assertEquals("4", field(firstLogicalRow(inserted, 3), "numberText"));
+        assertGeometryMatchesFresh(ui, area);
+        area.model().undo(); List<?> undone = lines(area);
+        assertSame(field(second, "advances"), field(firstLogicalRow(undone, 1), "advances"));
+        assertGeometryMatchesFresh(ui, area);
+        area.model().setCaret(area.model().lineEndAt(0), false); area.model().deleteForward(false);
+        List<?> merged = lines(area);
+        assertSame(field(third, "advances"), field(firstLogicalRow(merged, 1), "advances"));
+        assertGeometryMatchesFresh(ui, area);
+        area.model().undo(); lines(area); assertGeometryMatchesFresh(ui, area);
+    }
+    @Test void lineNumberDigitGrowthReflowsAllWrappedParagraphs() throws Exception {
+        UiContext ui = NoGlUiContext.create();
+        UiTextArea area = new UiTextArea(ui).wrap(true).lineNumbers(true)
+            .text("alpha beta\nalpha beta\nalpha beta\nalpha beta\nalpha beta\nalpha beta\nalpha beta\nalpha beta\nalpha beta");
+        area.setSize(100, 200); lines(area);
+        long count = area.getTextLineMeasurementCount();
+        area.model().setCaret(area.getText().length(), false); area.model().insert("\n");
+        List<?> changed = lines(area);
+        assertEquals(count + changed.size(), area.getTextLineMeasurementCount(), "An extra line-number digit changes every paragraph's wrap width");
+        assertGeometryMatchesFresh(ui, area);
+        area.setWidth(180); lines(area); assertGeometryMatchesFresh(ui, area);
+        ui.fonts().setScaleMultiplier(1.6f); lines(area); assertGeometryMatchesFresh(ui, area);
+    }
+    @Test void incrementalWrappingMatchesFullReflowAcrossUnicodeAndSeparatorEdits() throws Exception {
+        UiContext ui = NoGlUiContext.create();
+        UiTextArea area = new UiTextArea(ui).wrap(true).lineNumbers(true)
+            .text("alpha beta gamma\na\u0301 x 👨‍💻 tail\n\nlast wrapped paragraph\n"); area.setSize(125, 200);
+        java.util.Random random = new java.util.Random(841);
+        String[] insertions = {"!", "\n", "\n\n", "a\u0301", "👨‍💻", " xyz ", ""};
+        for (int step = 0; step < 60; step++) {
+            int length = area.getText().length();
+            int start = random.nextInt(length + 1), end = Math.min(length, start + random.nextInt(5));
+            area.model().setSelection(start, end); area.model().insert(insertions[step % insertions.length]);
+            lines(area); assertGeometryMatchesFresh(ui, area);
+            if (step % 7 == 0) { area.model().undo(); lines(area); assertGeometryMatchesFresh(ui, area); }
+            if (step % 11 == 0) { area.setWidth(step % 22 == 0 ? 90 : 125); assertGeometryMatchesFresh(ui, area); }
+        }
+    }
     @Test void typographyChangesRefreshAllMeasurementsAndWrappingStillReflows() throws Exception {
         UiContext ui = NoGlUiContext.create(); UiTextArea area = new UiTextArea(ui).text("alpha beta gamma\ndelta epsilon"); area.setSize(400, 200);
         lines(area); long count = area.getTextLineMeasurementCount();
@@ -96,6 +162,24 @@ class UiTextAreaIncrementalLayoutTest {
             if (UiTextArea.selectionOverlapsVisualLine(area.model().getSelectionStart(), area.model().getSelectionEnd(), start, end, newline)) result.add(i);
         }
         return result;
+    }
+    private static Object firstLogicalRow(List<?> rows, int logicalLine) throws Exception {
+        for (Object row : rows) if ((Integer)field(row, "logicalLine") == logicalLine) return row;
+        throw new AssertionError("Missing logical line " + logicalLine);
+    }
+    private static void assertGeometryMatchesFresh(UiContext ui, UiTextArea area) throws Exception {
+        UiTextArea fresh = new UiTextArea(ui).wrap(area.isWrapped()).lineNumbers(area.hasLineNumbers());
+        fresh.setSize(area.getWidth(), area.getHeight()); fresh.text(area.getText());
+        List<?> expected = lines(fresh), actual = lines(area);
+        assertEquals(expected.size(), actual.size(), "Visual row count");
+        for (int i = 0; i < expected.size(); i++) {
+            Object left = expected.get(i), right = actual.get(i);
+            for (String property : new String[] {"start", "end", "logicalLine", "text", "numberText"})
+                assertEquals(field(left, property), field(right, property), property + " at visual row " + i);
+            assertEquals((Float)field(left, "numberAdvance"), (Float)field(right, "numberAdvance"), .0001f);
+            assertArrayEquals((int[])field(left, "indices"), (int[])field(right, "indices"));
+            assertArrayEquals((float[])field(left, "advances"), (float[])field(right, "advances"), .0001f);
+        }
     }
     private static List<?> lines(UiTextArea area) throws Exception { Method method = UiTextArea.class.getDeclaredMethod("visualLines"); method.setAccessible(true); return (List<?>)method.invoke(area); }
     private static Object field(Object value, String name) throws Exception { Field field = value.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(value); }

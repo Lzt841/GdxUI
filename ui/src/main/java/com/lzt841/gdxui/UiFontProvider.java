@@ -14,6 +14,16 @@ public interface UiFontProvider {
      */
     BitmapFont create(Face face, int rasterSize);
 
+    /**
+     * Creates the CJK fallback for this collection's regular font. A provider may pack their
+     * glyphs into the same texture pages. Font metrics and glyph tables remain independent;
+     * disposing either font must leave the other usable. The default delegates to the
+     * provider's existing {@code create(Face.CJK, rasterSize)} implementation.
+     */
+    default BitmapFont createFallback(BitmapFont regular, int rasterSize) {
+        return create(Face.CJK, rasterSize);
+    }
+
     /** Whether the selected source face contains this Unicode code point. */
     boolean supports(Face face, int codePoint);
 

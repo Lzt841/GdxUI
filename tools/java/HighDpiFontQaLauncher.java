@@ -77,6 +77,7 @@ public final class HighDpiFontQaLauncher extends ApplicationAdapter {
             batch = new SpriteBatch();
             environment();
             for (float density : new float[] {1f, 1.5f, 2f}) runDensity(density);
+            checkSharedAtlasLifetime();
             check(Gdx.gl.glGetError() == GL20.GL_NO_ERROR, "No GL error after all density cases");
             complete = true;
         } catch (Throwable failure) {
@@ -90,6 +91,34 @@ public final class HighDpiFontQaLauncher extends ApplicationAdapter {
             output.child("resources.tsv").writeString(resources.toString(), false, "UTF-8");
             System.out.print(checks); System.out.print(resources); Gdx.app.exit();
         }
+    }
+
+    private void checkSharedAtlasLifetime() {
+        FreeTypeUiFontProvider ft = new FreeTypeUiFontProvider();
+        try {
+            BitmapFont first = ft.create(UiFontProvider.Face.REGULAR, 32);
+            BitmapFont firstFallback = ft.createFallback(first, 32);
+            BitmapFont second = ft.create(UiFontProvider.Face.REGULAR, 32);
+            BitmapFont secondFallback = ft.createFallback(second, 32);
+            int a = first.getRegion().getTexture().getTextureObjectHandle();
+            int b = second.getRegion().getTexture().getTextureObjectHandle();
+            int c = firstFallback.getRegion().getTexture().getTextureObjectHandle();
+            int d = secondFallback.getRegion().getTexture().getTextureObjectHandle();
+            check(a != b && a != d && b != c && c != d, "Separate collections own separate textures");
+            if (System.getProperty("gdxui.qa.expectedFont") == null)
+                check(a == c && b == d, "Each regular font shares its first page with its own CJK fallback");
+            ft.dispose(first);
+            check(Gdx.gl.glIsTexture(c) && ft.generateGlyph(firstFallback, '中'), "Fallback survives regular disposal");
+            ft.flush(firstFallback);
+            ft.dispose(secondFallback);
+            check(Gdx.gl.glIsTexture(b) && ft.generateGlyph(second, 'Ā'), "Regular survives fallback disposal");
+            ft.flush(second);
+            ft.dispose(firstFallback);
+            check(!Gdx.gl.glIsTexture(a) && !Gdx.gl.glIsTexture(c) && Gdx.gl.glIsTexture(b),
+                "Last sibling releases only its collection's textures");
+            ft.dispose(second);
+            check(!Gdx.gl.glIsTexture(b) && !Gdx.gl.glIsTexture(d), "Last regular owner releases its textures");
+        } finally { ft.dispose(); }
     }
 
     private void runDensity(final float density) {
@@ -139,6 +168,17 @@ public final class HighDpiFontQaLauncher extends ApplicationAdapter {
             check(Arrays.equals(before, after), "density=" + density + " unrelated page growth preserves cached caption pixels");
             check(builds == fonts.getTextGeometryBuildCount(), "density=" + density + " unrelated page growth preserves caption geometry");
             comparePixels(density, "after-growth", 1);
+            // The CJK face created new pages while its regular sibling still had only the
+            // original regions. Now interleave a new Latin glyph and a glyph on a later page.
+            char lastCjk = (char)(0x4e00 + GROWTH_GLYPHS - 1);
+            String late = "Ā" + lastCjk + "Ā";
+            for (UiFontProvider.Face face : FACES) measureWidth(face, late, 13);
+            settle();
+            BitmapFont.Glyph lateCjk = glyph(provider.fonts.get(UiFontProvider.Face.CJK), lastCjk);
+            check(glyph(base(UiFontProvider.Face.REGULAR), 'Ā') != null && lateCjk != null && lateCjk.page > 0,
+                "density=" + density + " late Latin and later-page CJK sample glyphs are resident");
+            for (UiFontProvider.Face face : FACES) observe(density, "late-pages", face, late, 13, 1);
+            comparePixels(density, "late-pages", 1, late);
         } finally { close(); }
     }
 
@@ -224,22 +264,23 @@ public final class HighDpiFontQaLauncher extends ApplicationAdapter {
         return result;
     }
 
-    private void comparePixels(float density, String phase, float scale) {
-        byte[] cached = paint(density, false, phase + "-scale" + scale + "-cached.png");
-        byte[] nativePixels = paint(density, true, phase + "-scale" + scale + "-native.png");
+    private void comparePixels(float density, String phase, float scale, String... labels) {
+        byte[] cached = paint(density, false, phase + "-scale" + scale + "-cached.png", labels);
+        byte[] nativePixels = paint(density, true, phase + "-scale" + scale + "-native.png", labels);
         int difference = 0;
         for (int i = 0; i < cached.length; i += 4)
             if (cached[i] != nativePixels[i] || cached[i + 1] != nativePixels[i + 1] || cached[i + 2] != nativePixels[i + 2]) difference++;
         check(difference == 0, "density=" + density + "/" + phase + "/scale=" + scale + " cached pixels equal native FreeType draw; differing_pixels=" + difference);
     }
 
-    private byte[] paint(float density, boolean nativeReference, String name) {
+    private byte[] paint(float density, boolean nativeReference, String name, String... labels) {
+        if (labels.length == 0) labels = new String[] {MIXED, UNSUPPORTED};
         stage.getViewport().apply(); stage.getCamera().update(); batch.setProjectionMatrix(stage.getCamera().combined);
         ScreenUtils.clear(0, 0, 0, 1); batch.begin();
         try {
             int row = 0;
             for (UiFontProvider.Face face : FACES) {
-                for (String text : new String[] {MIXED, UNSUPPORTED}) {
+                for (String text : labels) {
                     float y = stage.getHeight() - 30 - row++ * 34;
                     if (nativeReference) nativeDraw(face, text, 10.25f, y, 13);
                     else draw(face, text, 10.25f, y, 13);
@@ -347,6 +388,7 @@ public final class HighDpiFontQaLauncher extends ApplicationAdapter {
             + "\nwindow=" + Gdx.graphics.getWidth() + "x" + Gdx.graphics.getHeight()
             + "\nbackbuffer=" + Gdx.graphics.getBackBufferWidth() + "x" + Gdx.graphics.getBackBufferHeight()
             + "\ngl_renderer=" + Gdx.gl.glGetString(GL20.GL_RENDERER)
+            + "\n" + PerformanceBaseline.sourcesFor(System.getProperty("gdxui.qa.expectedFont"), FreeTypeUiFontProvider.class)
             + "\nSimulated density is sampled by UiFonts construction; Stage projection uses the same density."
             + "\nNot a physical-device, compositor, cross-monitor or subjective-clarity acceptance test."
             + "\nResource RGBA bytes count unique atlas texture pages, excluding CPU Pixmaps/native FreeType allocations."
@@ -357,8 +399,18 @@ public final class HighDpiFontQaLauncher extends ApplicationAdapter {
         final EnumMap<Face, BitmapFont> fonts = new EnumMap<Face, BitmapFont>(Face.class);
         int raster, generated; long createNanos, generateNanos, flushNanos;
         @Override public BitmapFont create(Face face, int size) {
+            return track(face, size, null);
+        }
+        @Override public BitmapFont createFallback(BitmapFont regular, int size) {
+            return track(Face.CJK, size, regular);
+        }
+        private BitmapFont track(Face face, int size, BitmapFont regular) {
             raster = size; long start = System.nanoTime();
-            try { BitmapFont font = delegate.create(face, size); if (!fonts.containsKey(face)) fonts.put(face, font); return font; }
+            try {
+                BitmapFont font = regular == null ? delegate.create(face, size) : delegate.createFallback(regular, size);
+                if (!fonts.containsKey(face)) fonts.put(face, font);
+                return font;
+            }
             finally { createNanos += System.nanoTime() - start; }
         }
         @Override public boolean supports(Face face, int point) { return delegate.supports(face, point); }

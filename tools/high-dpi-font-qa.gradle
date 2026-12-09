@@ -5,9 +5,12 @@
 gradle.projectsEvaluated {
     def desktop = gradle.rootProject.project(':lwjgl3')
     def output = gradle.rootProject.layout.buildDirectory.dir('classes/high-dpi-font-qa')
+    def baseline = gradle.rootProject.findProperty('highDpiFontBaseline')?.with { gradle.rootProject.file(it) }
+    if (baseline != null && !baseline.isFile()) throw new GradleException("Missing FreeType baseline JAR: ${baseline}")
     def compileQa = desktop.tasks.register('compileHighDpiFontQa', JavaCompile) {
         dependsOn desktop.tasks.named('classes')
         source gradle.rootProject.file('tools/java/HighDpiFontQaLauncher.java')
+        source gradle.rootProject.file('tools/java/PerformanceBaseline.java')
         classpath = desktop.sourceSets.main.runtimeClasspath
         destinationDirectory.set(output)
         options.encoding = 'UTF-8'
@@ -16,6 +19,10 @@ gradle.projectsEvaluated {
     desktop.tasks.register('highDpiFontQa', JavaExec) {
         dependsOn compileQa
         classpath = desktop.files(output) + desktop.sourceSets.main.runtimeClasspath
+        if (baseline != null) {
+            classpath = desktop.files(baseline) + classpath
+            systemProperty 'gdxui.qa.expectedFont', baseline.absolutePath
+        }
         mainClass.set('HighDpiFontQaLauncher')
         workingDir = gradle.rootProject.file('assets')
         maxHeapSize = '256m'
